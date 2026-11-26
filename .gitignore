@@ -36,3 +36,13 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### AI 工具 / IDE 配置（不公开）###
+.codebuddy/
+.workbuddy/
+.continue/
+.idea/
+
+### 分发产物（可从源码重建）###
+*.zip
+plugin-api/dist/

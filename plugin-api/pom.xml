@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.baiym</groupId>
+        <artifactId>TCP-Gateway</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>plugin-api</artifactId>
+    <packaging>jar</packaging>
+
+    <name>plugin-api</name>
+    <description>
+        网关插件开发 SDK：插件开发者在编译期继承的契约接口集合。
+        仅依赖 JDK（零第三方依赖），运行时由网关 classpath 通过 URLClassLoader
+        父加载器提供，插件自身禁止将其打进 fat-jar（否则会出现两份 TcpPlugin
+        导致 instanceof 失败）。
+    </description>
+</project>

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.baiym.example</groupId>
+    <artifactId>sample-plugin</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>sample-plugin</name>
+    <description>
+        TCP-Gateway 第三方插件开发示例。演示如何基于 plugin-api 编写插件，
+        并用 maven-shade-plugin 打成 fat-jar（契约接口以 provided 排除，不进 jar）。
+    </description>
+
+    <properties>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- 铁律：插件契约接口必须 provided，绝不能打进 fat-jar -->
+        <dependency>
+            <groupId>com.baiym</groupId>
+            <artifactId>plugin-api</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- 插件自有第三方依赖示例（如需要）：用 compile，会被 shade 打进 fat-jar -->
+        <!--
+        <dependency>
+            <groupId>commons-io</groupId>
+            <artifactId>commons-io</artifactId>
+            <version>2.16.1</version>
+        </dependency>
+        -->
+    </dependencies>
+
+    <build>
+        <finalName>sample-plugin</finalName>
+        <plugins>
+            <!-- 打成 fat-jar：provided 依赖（plugin-api）自动排除；compile 依赖会被打进 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <!-- 显式排除契约接口，双重保险（provided 本来就不打） -->
+                    <artifactSet>
+                        <excludes>
+                            <exclude>com.baiym:plugin-api</exclude>
+                        </excludes>
+                    </artifactSet>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
