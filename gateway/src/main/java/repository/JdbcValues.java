@@ -45,10 +45,6 @@ public final class JdbcValues {
         return toLong(value) != 0;
     }
 
-    public static String readString(ResultSet rs, String column) throws SQLException {
-        return rs.getString(column);
-    }
-
     private static long toLong(Object value) {
         if (value == null) return 0;
         if (value instanceof Number) return ((Number) value).longValue();

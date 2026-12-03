@@ -174,7 +174,7 @@ public interface TcpPlugin {
 
 > ⚠️ **PROXY protocol（四层 nginx）本次不处理**，后续单独讨论。当前真实 IP 解析优先级为 XFF > X-Real-IP > 直连。
 >
-> ⚠️ **关于 MAC**：TCP 不携带对端 MAC，`StrTools.getMACAddress()` 是网关本机 MAC。业务强依赖客户端 MAC 时由客户端在报文中携带，插件解析后写入 `request.remoteMac`。
+> ⚠️ **关于 MAC**：TCP 不携带对端 MAC，网关也不提供本机 MAC 工具。业务强依赖客户端 MAC 时，由客户端在 HTTP 头中携带，插件解析后写入 `request.remoteMac`。
 
 ---
 
@@ -278,7 +278,7 @@ public byte[] decrypt(byte[] msg, CertificateContext ctx) throws Exception {
 网关内置 `CryptoServiceImpl` + `CryptoDeviceClientFactory`，按 `gw_certificate_info.vendor` 路由到对应厂商实现。新增厂商只需：
 
 1. 实现 `SigningMachineClient` / `EncryptionMachineClient`（含 `vendor()`）；
-2. 在 `Bootstrap` 注册一行 `cryptoFactory.register(new XxxClient());`
+2. 在 `AppConfig.cryptoService()` 注册一行 `cryptoFactory.register(new XxxClient());`
 
 **无需改动** `CryptoService`、插件或管道。未对接协议的厂商以占位实现抛清晰异常（`UnsupportedOperationException`），便于定位，而非静默透传。
 
@@ -356,7 +356,7 @@ public class EchoPlugin implements TcpPlugin {
 
 ## 九、注册与使用（管理 API）
 
-管理端由 **Spring Boot 内嵌 Tomcat**（Spring MVC）承载，**默认仅绑定 `127.0.0.1:9000`**（见 `application.yml` 的 `server.address` / `server.port`）。若 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）非空，请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
+管理端由 **Spring Boot 内置 Undertow 2.2.41.Final**（Spring MVC）承载，**默认仅绑定 `127.0.0.1:9000`**（见 `application.yml` 的 `server.address` / `server.port`）。若 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）非空，请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
 
 | 方法 | 路径 | 参数 | 说明 |
 |------|------|------|------|

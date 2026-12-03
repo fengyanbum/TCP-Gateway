@@ -146,13 +146,6 @@ public class ServerManager {
     }
 
     // =========================
-    // 列表
-    // =========================
-    public List<ServerInstance> list() {
-        return new ArrayList<>(servers.values());
-    }
-
-    // =========================
     // 状态信息（简单统计）
     // =========================
     public List<Map<String, Object>> stats() {

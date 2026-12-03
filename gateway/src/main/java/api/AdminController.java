@@ -33,17 +33,6 @@ public class AdminController {
 
     // ========================= 端口管理 =========================
 
-    public String save(PortConfig config) {
-        try {
-            validate(config);
-            repo.getPortConfigDao().saveOrUpdate(config);
-            return ok("save success");
-        } catch (Exception e) {
-            log.error("保存端口配置失败", e);
-            return fail(e.getMessage());
-        }
-    }
-
     public String start(List<Integer> ports) {
         int success = 0, reload = 0, fail = 0;
         try {
@@ -175,14 +164,6 @@ public class AdminController {
             log.error("查询转发规则失败: {}", port, e);
             return fail(e.getMessage());
         }
-    }
-
-    // ========================= 参数校验 =========================
-
-    private void validate(PortConfig config) {
-        if (config.port <= 0) throw new RuntimeException("port非法");
-        if (config.jarPath == null || config.jarPath.isEmpty()) throw new RuntimeException("jarPath不能为空");
-        if (config.className == null || config.className.isEmpty()) throw new RuntimeException("className不能为空");
     }
 
     // ========================= 返回格式 =========================

@@ -24,7 +24,7 @@
 - **SQLite**：需手动执行 `init_sqlite.sql` 建表（`SqliteConfigRepository` 仅做 JDBC 访问，不再自动建表）；db 路径取自 `application.yml` 的 `gateway.db-path`（缺省 `data/tcp_gateway.db`），可用命令行 `--gateway.db-path=xxx` 覆盖。
 - **DM8**：列名与 SQLite 一致（snake_case），区别在类型与自增实现（DM8 用 `BIGINT IDENTITY(1, 1)`）；`init_dm8.sql` 含 `COMMENT ON` 列注释。切换后端需在 `application.yml` 中改 `spring.datasource.url` 与 `driver-class-name`（`dm.jdbc.driver.DmDriver`）。
 - 连接与查询：Spring Boot 自动配置 `DataSource`（HikariCP 连接池）+ `JdbcTemplate`；`application.yml` 配置 `keepalive-time` / `max-lifetime` / `connection-test-query` 防止空闲连接被中间设备断开。已删除 `Util.JdbcUtil` 及其反射映射。
-- 仓储聚合：`JdbcConfigRepository` 聚合 `PortConfigDao` / `CertificateInfoDao` / `ServerOperationLogDao` / `ServerStatusInfoDao` / `ForwardRuleRepository`，各 DAO 使用显式 SQL 与 `RowMapper`；由 `AppConfig` 作为 Spring Bean 装配，多语句写入由 `TransactionTemplate` 管理。
+- 仓储聚合：`JdbcConfigRepository` 聚合 `PortConfigDao` / `CertificateInfoDao` / `ForwardRuleRepository`，各 DAO 使用显式 SQL 与 `RowMapper`；由 `AppConfig` 作为 Spring Bean 装配，多语句写入由 `TransactionTemplate` 管理。
 
 > ⚠️ 字段命名约定：数据库列 snake_case，Java 字段 camelCase；每个 DAO 的 `RowMapper` 显式声明列到字段的映射，新增字段需同步补充。
 
@@ -198,4 +198,4 @@ gw_certificate_info（独立证书库）：
 - 崩溃恢复：`SELECT * FROM gw_port_config WHERE status = 1`
 - 按 url 匹配规则：`SELECT * FROM gw_forward_rule WHERE port=? AND status=1`（再按 match_type 精确/前导筛选）
 - 规则目标：`SELECT * FROM gw_forward_rule_target WHERE rule_id=? ORDER BY seq`
-- 管理入口（Spring Boot 内嵌 Tomcat，默认 `127.0.0.1:9000`）：`/start` `/stop` `/update` `/list` + `/rule/add` `/rule/update` `/rule/delete/{id}` `/rule/list?port=`
+- 管理入口（Spring Boot 内置 Undertow 2.2.41，默认 `127.0.0.1:9000`）：`/start` `/stop` `/update` `/list` + `/rule/add` `/rule/update` `/rule/delete/{id}` `/rule/list?port=`

@@ -44,7 +44,7 @@ TCP-Gateway/
 │   ├── pom.xml
 │   └── src/main/java/
 │       ├── core/                              # 核心（启动、生命周期、插件管理、证书服务）
-│       │   ├── Bootstrap.java                 # ★ 入口类
+│       │   ├── Bootstrap.java                 # 兼容启动入口（委托 Spring Boot）
 │       │   ├── ServerManager.java             # 服务器生命周期管理
 │       │   ├── PluginManager.java             # 插件加载（URLClassLoader 动态加载 JAR）
 │       │   ├── PluginHolder.java              # 热更新：AtomicReference 包装插件
@@ -81,7 +81,6 @@ TCP-Gateway/
 | fastjson2 | 2.0.61 | JSON 序列化 |
 | sqlite-jdbc | 3.46.1.0 | SQLite 驱动（默认） |
 | DmJdbcDriver18 | 8.1.3.140 | 达梦 DM8 驱动（可选后端） |
-| zstd-jni (provided) | 1.5.7-6 | Zstandard 压缩 |
 | com.baiym:plugin-api (compile) | 1.0-SNAPSHOT | 插件契约接口 |
 
 ### 3.2 plugin-api 模块
@@ -134,7 +133,7 @@ Spring Boot 启动（GatewayApplication）
   ├─ 构造 CryptoServiceImpl → CryptoServiceRegistry.setInstance(...)   # 证书托管接线
   ├─ 创建 ServerManager（转发扇出线程池）
   ├─ 【自动恢复】从 DB 加载所有启用端口并启动
-  └─ 内嵌 Tomcat 承载管理 API（127.0.0.1:9000）
+  └─ 内嵌 Undertow 承载管理 API（127.0.0.1:9000）
 ```
 
 > 数据库表需提前手动初始化：SQLite 执行 `init_sqlite.sql`，DM8 执行 `init_dm8.sql`。
@@ -196,7 +195,9 @@ public interface TcpPlugin {
 
 ## 6. HTTP 管理 API
 
-由 **Spring Boot 内嵌 Tomcat**（Spring MVC）承载，监听 **127.0.0.1:9000**（见 `application.yml` 的 `server.address` / `server.port`）；token 由 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）配置。
+由 **Spring Boot 内置 Undertow 2.2.41.Final**（Spring MVC）承载，监听 **127.0.0.1:9000**（见 `application.yml` 的 `server.address` / `server.port`）；token 由 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）配置。
+
+> **生产环境禁用 Tomcat**：容器已由 Tomcat 切换为 Undertow（排除 `spring-boot-starter-tomcat`，并通过 `dependencyManagement` 将 Undertow 仲裁到 2.2.41.Final）。同时排除 `tomcat-embed-el`（Boot 2.7 的 starter 会传递引入它作为 EL 实现），改用 `org.glassfish:javax.el:3.0.1-b12`，因此 fat-jar 内**不含任何 `org.apache.tomcat` 组件**。Spring MVC 代码（`@RestController` / `HandlerInterceptor` / `WebMvcConfigurer`）零改动，因 Undertow 同样实现 `javax.servlet` 4.0 契约。
 
 | 路径 | 方法 | 说明 |
 |------|------|------|
@@ -273,7 +274,7 @@ curl -X POST http://localhost:9000/update -H "Content-Type: application/json" \
 | HTTP 编解码 | HttpServerCodec + HttpObjectAggregator，聚合完整 HTTP 请求（上限 10MB） |
 | 数据库 | SQLite（默认）/ 达梦 DM8（可选）；均需手动执行初始化脚本 |
 | 崩溃恢复 | 启动自动从 DB 恢复所有已启用端口 |
-| 框架 | Spring Boot 2.7.18（内嵌 Tomcat 承载管理 API）+ Netty |
+| 框架 | Spring Boot 2.7.18（内置 Undertow 2.2.41 承载管理 API，已彻底移除 Tomcat）+ Netty |
 
 ---
 
@@ -283,7 +284,7 @@ curl -X POST http://localhost:9000/update -H "Content-Type: application/json" \
 ┌─────────────────────────────────────────────────────────────┐
 │       Spring Boot 启动 → AppConfig 注册 CryptoService       │
 │  ┌────────────┐  ┌──────────────┐  ┌────────────────────┐  │
-│  │ServerManager│  │ConfigRepository│  │Tomcat:9000 管理API │  │
+│  │ServerManager│  │ConfigRepository│  │Undertow:9000 API   │  │
 │  └─────┬──────┘  └──────┬───────┘  └─────────┬──────────┘  │
 │  ┌─────▼──────┐  ┌──────▼───────┐  ┌─────────▼──────────┐  │
 │  │PluginManager│  │  PortConfigDao│  │AdminApiController  │  │

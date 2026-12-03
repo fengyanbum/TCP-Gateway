@@ -52,11 +52,6 @@ public class PortConfigDaoImpl implements PortConfigDao {
         }
     }
 
-    @Override
-    public void delete(int port) {
-        jdbc.update("DELETE FROM gw_port_config WHERE port = ?", port);
-    }
-
     private void insert(PortConfig config) {
         long now = System.currentTimeMillis();
         String sql = "INSERT INTO gw_port_config(port, jar_path, class_name, status, create_time, update_time) "

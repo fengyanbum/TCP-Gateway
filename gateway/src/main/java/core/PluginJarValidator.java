@@ -82,9 +82,6 @@ public final class PluginJarValidator {
             }
         }
 
-        int size() {
-            return violations.size();
-        }
     }
 
     /**

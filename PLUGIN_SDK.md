@@ -221,6 +221,6 @@ OK  SDK 运行时契约验证通过
 
 ## 6. 后续可选增强
 
-- **Java SPI 自动发现厂商实现**：`CryptoDeviceClientFactory` 当前在 `Bootstrap` 显式注册，后续可升级为 `ServiceLoader` 自动发现。
+- **Java SPI 自动发现厂商实现**：`CryptoDeviceClientFactory` 当前在 `AppConfig.cryptoService()` 显式注册，后续可升级为 `ServiceLoader` 自动发现。
 - **远程 Maven 仓库分发**：将 `plugin-api` 发布到公司 Nexus，开发者直接 `<version>` 引用，免本地 `install`。
 - **插件脚手架**：提供 `archetype` 一键生成插件工程骨架。

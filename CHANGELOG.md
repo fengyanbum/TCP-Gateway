@@ -31,7 +31,7 @@
 
 ## 五、管理 API
 
-- Spring Boot 内嵌 Tomcat，`127.0.0.1:9000`；token 由环境变量 `GATEWAY_ADMIN_TOKEN` 注入。
+- Spring Boot 内置 Undertow（2.2.41.Final）承载管理 API，`127.0.0.1:9000`；token 由环境变量 `GATEWAY_ADMIN_TOKEN` 注入。
 - 路由：`/start`、`/stop`、`/update`、`/list`、`/rule/add`、`/rule/update`、`/rule/delete/{id}`、`/rule/list`。
 
 ## 六、已废弃的历史方案

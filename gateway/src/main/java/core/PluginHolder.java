@@ -27,16 +27,6 @@ public class PluginHolder {
         return ref.get();
     }
 
-    // 获取当前插件使用的 ClassLoader
-    public ClassLoader getClassLoader() {
-        return loaderRef.get();
-    }
-
-    // 获取转发上下文（v2）
-    public PluginContext getContext() {
-        return ctxRef.get();
-    }
-
     public void setContext(PluginContext ctx) {
         ctxRef.set(ctx);
     }
