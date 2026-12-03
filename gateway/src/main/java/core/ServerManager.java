@@ -3,6 +3,9 @@ package core;
 import model.PortConfig;
 import model.ServerInstance;
 import netty.TcpServer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import repository.CertificateInfoDao;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,17 +16,21 @@ import java.util.concurrent.ExecutorService;
 
 public class ServerManager {
 
+    private static final Logger log = LoggerFactory.getLogger(ServerManager.class);
+
     // port -> instance
     private final ConcurrentHashMap<Integer, ServerInstance> servers = new ConcurrentHashMap<>();
 
     private final PluginManager pluginManager = new PluginManager();
 
-    // v2 转发：服务器组仓储 + 转发执行器
-    private final ServerGroupRepository groupRepo;
+    // 转发规则仓储 + 证书 DAO + 转发执行器
+    private final ForwardRuleRepository ruleRepo;
+    private final CertificateInfoDao certDao;
     private final ExecutorService forwardExecutor;
 
-    public ServerManager(ServerGroupRepository groupRepo, ExecutorService forwardExecutor) {
-        this.groupRepo = groupRepo;
+    public ServerManager(ForwardRuleRepository ruleRepo, CertificateInfoDao certDao, ExecutorService forwardExecutor) {
+        this.ruleRepo = ruleRepo;
+        this.certDao = certDao;
         this.forwardExecutor = forwardExecutor;
     }
 
@@ -42,7 +49,7 @@ public class ServerManager {
         PluginManager.LoadedPlugin lp = pluginManager.load(config);
 
         // 2. 创建转发上下文并注入插件（v2）：插件在 init 中保存 ctx，供 handle() 内 ctx.forward 使用
-        PluginContextImpl ctx = new PluginContextImpl(groupRepo, forwardExecutor, lp.plugin, config);
+        PluginContextImpl ctx = new PluginContextImpl(ruleRepo, certDao, forwardExecutor, lp.plugin, config);
         lp.plugin.init(ctx);
 
         PluginHolder holder = new PluginHolder(lp.plugin, lp.classLoader, ctx);
@@ -62,7 +69,7 @@ public class ServerManager {
 
         servers.put(port, instance);
 
-        System.out.println("启动成功: " + port);
+        log.info("端口启动成功: {}", port);
     }
 
     // =========================
@@ -73,14 +80,14 @@ public class ServerManager {
         ServerInstance instance = servers.remove(port);
 
         if (instance == null) {
-            System.out.println("端口不存在: " + port);
+            log.warn("端口不存在: {}", port);
             return;
         }
 
         try {
             instance.server.stop();
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("停止端口异常: {}", port, e);
         }
 
         instance.running = false;
@@ -90,7 +97,7 @@ public class ServerManager {
         instance.classLoader = null;
         PluginHolder.closeQuietly(oldLoader);
 
-        System.out.println("停止成功: " + port);
+        log.info("端口停止成功: {}", port);
     }
 
     // =========================
@@ -102,7 +109,7 @@ public class ServerManager {
             stop(port);
         }
 
-        System.out.println("全部端口已停止");
+        log.info("全部端口已停止");
     }
 
     // =========================
@@ -121,14 +128,14 @@ public class ServerManager {
         PluginManager.LoadedPlugin lp = pluginManager.load(config);
 
         // 替换插件引用与转发上下文，回收旧 ClassLoader（防止元空间 / JAR 文件句柄泄漏）
-        PluginContextImpl ctx = new PluginContextImpl(groupRepo, forwardExecutor, lp.plugin, config);
+        PluginContextImpl ctx = new PluginContextImpl(ruleRepo, certDao, forwardExecutor, lp.plugin, config);
         lp.plugin.init(ctx);
         ClassLoader oldLoader = instance.holder.swap(lp.plugin, lp.classLoader);
         instance.holder.setContext(ctx);
         instance.classLoader = lp.classLoader;
         PluginHolder.closeQuietly(oldLoader);
 
-        System.out.println("热更新完成: " + port);
+        log.info("端口热更新完成: {}", port);
     }
 
     // =========================

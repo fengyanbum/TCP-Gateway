@@ -1,9 +1,9 @@
 package netty;
 
+import Util.DefaultParam;
 import io.netty.util.AttributeKey;
 import plugin.PluginContext;
 import plugin.TcpPlugin;
-import Util.DefaultParam;
 
 //连接级隔离
 public class PluginAttr {

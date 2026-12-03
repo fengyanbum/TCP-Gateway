@@ -8,7 +8,7 @@
 
 ## 一、插件是什么
 
-TCP-Gateway 本身只负责**网络 I/O、分包、加解密/签名管道的调度**，真正的业务逻辑（以及可选的加解密、签名实现）全部由**插件**提供。
+TCP-Gateway 本身只负责**HTTP 编解码/聚合与插件调度**，真正的业务逻辑（以及可选的加解密、签名实现）全部由**插件**提供；加解密/验签由插件在 `handle()` 内按规则主动调用托管能力。
 
 一个插件就是一个实现了 `plugin.TcpPlugin` 接口的 Java 类，打包成独立 JAR，通过管理 API 注册到某个监听端口。网关在**每个 TCP 连接建立时**把当前端口绑定的插件实例挂到该连接上（连接级隔离），后续该连接的所有数据都交给这个插件处理。
 
@@ -80,6 +80,16 @@ mvn install -pl plugin-api -am -DskipTests
 1. **插件 JAR 禁止把 `plugin-api` 打进去**（用 `provided`）。否则运行时出现两份 `plugin.TcpPlugin` → `instanceof` 失败 → 报"插件未实现 TcpPlugin"。
 2. **插件自有第三方依赖必须打进 fat-jar**（`compile` + shade/assembly），否则运行时 `ClassNotFound`。
 3. 包名必须保持 `plugin.*` / `model.CertificateContext`，不要改包名（改了就不再是网关那份类）。
+4. **日志统一走网关**：插件只用 `provided` 的 `slf4j-api`，通过 `LoggerFactory.getLogger(...)` 打日志；**禁止把 `logback-classic` / `log4j-slf4j-impl` / `slf4j-simple` 等任何日志实现打进插件 JAR**。插件与网关共享同一个 `LoggerContext`，日志统一输出到网关的控制台和 `logs/tcp-gateway*.log`（不生成插件独立文件）。网关在调用 `handle()` 前写入 MDC `port` / `plugin` / `remoteIp`，插件日志会自动带上这些字段。
+   > 不使用 `java.util.logging` 或 `System.out`：前者虽有桥接但多一层转换开销，后者绕开日志框架不受级别/文件管理。
+> **接口要求**：必须实现 `HttpResponse handle(HttpRequest http, RequestContext request)`（无兼容重载）；网关已完成 HTTP 解析，`RequestContext` 携带真实 IP / 直连 IP 等。该条由编译期保证（签名不匹配则 `instanceof TcpPlugin` 不成立），不在 JAR 静态校验范围内。
+
+> ⚠️ **网关在加载插件 JAR 前会自动执行上述四条铁律的静态校验**（`core.PluginJarValidator`）：
+> - 检查 JAR 条目：禁止打包 `plugin/*`、`model/CertificateContext`、任何 `org/slf4j/*` 与日志实现类/binding；
+> - 检查 class 常量池引用的类：必须能在插件 JAR 内或网关 classpath 中找到（依赖必须打进 fat-jar）；
+> - 任一项不通过即**拒绝加载**，启动/热更新接口返回明确错误原因，请按提示修正后重新打包。
+>
+> 该校验是纯静态的，不执行插件代码；也会检出"把契约类改成其他包名"的副本。
 
 ### 2.4 示例工程
 
@@ -104,8 +114,8 @@ import model.CertificateContext;
 
 public interface TcpPlugin {
 
-    // 业务处理（必须实现）
-    byte[] handle(byte[] msg) throws Exception;
+    // 业务处理（必须实现）：HTTP DTO + 请求上下文（真实 IP/端口等）
+    HttpResponse handle(HttpRequest http, RequestContext request) throws Exception;
 
     // 验签（可选，默认委托网关托管的 CryptoService）
     default boolean verify(byte[] msg, CertificateContext ctx) throws Exception {
@@ -131,45 +141,74 @@ public interface TcpPlugin {
 
 > ⚠️ **证书统一管理（默认实现的变化）**：4 个密码学方法默认**不再是"原样返回"**，而是委托网关内置的 `CryptoService`——标准插件"什么都不写"即获得托管的加解密/加验签。插件全程只拿到 `CertificateContext.certId`（证书编号），**绝不见 password / serverURL**。需要个性化加解密时，直接覆写对应方法即可。
 
-### 方法说明与调用时机
+### 方法说明与调用时机（v2 架构）
 
-| 方法 | 必选 | 方向 | 调用条件 | 入参 | 返回值语义 |
-|------|------|------|----------|------|-----------|
-| `handle` | ✅ 必须 | 入站→出站 | 每条完整消息 | 解密/验签后的明文 `byte[]` | 响应体；返回 `null` 表示**不回包**（BusinessHandler 会跳过写出） |
-| `verify` | 可选 | 入站 | `needVerify=true` | 收到的原始报文 | `true` 放行，`false` 视为验签失败 |
-| `decrypt` | 可选 | 入站 | `needDecrypt=true` | 验签后的报文 | 解密后的明文；**不可返回 null**（返回 null 会关连接） |
-| `encrypt` | 可选 | 出站 | `needEncrypt=true` | `handle` 返回的响应体 | 密文 |
-| `sign` | 可选 | 出站 | `needSign=true` | 加密后的报文 | 加签后的报文 |
+| 方法 | 必选 | 谁调用 | 入参 | 返回值语义 |
+|------|------|--------|------|-----------|
+| `handle(HttpRequest, RequestContext)` | ✅ 必须 | **网关** `HttpServerHandler` 每条 HTTP 请求调用一次 | ①`HttpRequest`：method / path / headers / body（HTTP 已解析）；②`RequestContext`：真实 IP / 直连 IP / 端口 / channelId | 返回 `HttpResponse`（status/headers/body）；返回 `null` 网关回空 200 |
+| `init(ctx)` | 可选 | 网关在插件加载/热更新时调用一次 | `PluginContext`（规则查询/socket 转发/证书加解密能力） | 无返回值；通常保存 `ctx` 引用供 `handle()` 使用 |
+| `resolveStatusCode(body)` | 可选 | 仅当后端 HTTP 状态行无法解析时降级调用 | 后端响应体 | 状态码；默认非空=200、空=404。正常情况 `ForwardResult.statusCode` 直接取后端 HTTP 状态码 |
+| `isSuccess(code)` | 可选 | 网关在多目标聚合时调用 | `resolveStatusCode` 的结果 | `true` 视为成功；默认 2xx |
+| `verify` / `sign` / `decrypt` / `encrypt` | 可选 | **网关不再自动调用**。插件如需使用，须在 `handle()` 内主动调用对应的 `ctx.verify/sign/decrypt/encrypt` | — | 默认委托网关托管的 `CryptoService`；是否启用由 `rule.signMode` / `rule.encryptMode` 决定 |
 
-> ⚠️ 只有 `handle` 是必须实现的。其余四个是 `default` 方法，不重写就是透传/放行。是否被调用由端口配置的 `needXxx` 开关决定。
+> ⚠️ 只有 `handle` 是必须实现的。其余都是 `default` 方法。**注意四个密码学 default 方法仅保留为兼容接口，网关不会自动调用**；v2 下加解密决策和调用都在 `handle()` 内由插件按规则完成。
+
+---
+
+### 3.1 HTTP DTO 与 RequestContext
+
+插件接口使用网关自定义的零依赖 DTO：`plugin.HttpRequest`（method/path/headers/body）与 `plugin.HttpResponse`（status/headers/body）。网关负责 HTTP 编解码与 FullHttpRequest 转换，插件不依赖 Netty。
+
+`handle(HttpRequest http, RequestContext request)` 的第二个参数由网关构造，每次请求新建：
+
+| 字段 | 类型 | 来源 | 说明 |
+|------|------|------|------|
+| `remoteIp` | `String` | **X-Forwarded-For 第一个 IP > X-Real-IP > TCP 直连** | 真实客户端 IP（七层 nginx 反代场景可靠）；不做反向 DNS |
+| `directIp` | `String` | TCP `remoteAddress` | 直连对端 IP（nginx 地址），便于与真实 IP 对比 |
+| `remotePort` | `int` | TCP `remoteAddress` | 直连端口 |
+| `localPort` | `int` | TCP `localAddress` | 网关监听端口 |
+| `channelId` | `String` | Netty `channel.id()` | 连接标识 |
+| `remoteMac` | `String` | **插件填写** | 可选。TCP 不携带对端 MAC，网关默认空串；需要时由 HTTP 头/报文携带，插件解析后写回 |
+| `method` / `url` | `String` | 网关从 `HttpRequest` 预填 | 插件可覆盖 |
+| `attributes` | `Map<String,Object>` | 插件自由使用 | 同一请求内共享数据 |
+
+> ⚠️ **PROXY protocol（四层 nginx）本次不处理**，后续单独讨论。当前真实 IP 解析优先级为 XFF > X-Real-IP > 直连。
+>
+> ⚠️ **关于 MAC**：TCP 不携带对端 MAC，`StrTools.getMACAddress()` 是网关本机 MAC。业务强依赖客户端 MAC 时由客户端在报文中携带，插件解析后写入 `request.remoteMac`。
 
 ---
 
 ## 四、消息处理链路（务必理解方向）
 
-Netty pipeline 的入站从 head→tail，出站从 tail→head。网关的处理链（`ServerChannelInitializer`）如下：
+网关是**标准 HTTP 服务器**：pipeline 用 `HttpServerCodec` + `HttpObjectAggregator`（10MB），业务 handler 为 `HttpServerHandler`。加解密/加验签仍下沉到插件按规则执行，pipeline 中无 Sign/Verify/Encrypt/Decrypt handler。
 
 ```
-              ┌──────────────── 入站(请求) ────────────────┐
-   socket → FrameDecoder → ByteArrayDecoder → VerifyHandler → DecryptHandler → BusinessHandler
-           (拆长度头)        (转 byte[])       verify()        decrypt()        handle()
-                                                                                   │
-              ┌──────────────── 出站(响应) ────────────────┐                       │
-   socket ← ByteArrayEncoder ← SignHandler ← EncryptHandler ←───────────────────┘
-           (加长度头)          sign()         encrypt()
+              ┌──────────────── 入站(HTTP 请求) ────────────────┐
+   socket → HttpServerCodec → HttpObjectAggregator → HttpServerHandler
+              (HTTP 编解码)       (聚合成 FullHttpRequest)    plugin.handle(http, request)
+                                                                   │
+              ┌──────────────── 出站(HTTP 响应) ────────────────┐  │
+   socket ← HttpServerCodec ←── ctx.writeAndFlush(FullHttpResponse) ┘
 ```
 
-**一次完整往返，插件方法被调用的顺序是：**
+`ServerChannelInitializer.initChannel()` 在**每条连接建立时**执行，装配 HTTP pipeline 并绑定插件与 `PluginContext`。
 
-1. `verify(原始报文)` — 验签（needVerify）
-2. `decrypt(报文)` — 解密（needDecrypt）
-3. `handle(明文)` — 业务处理，产出响应体
-4. `encrypt(响应体)` — 加密（needEncrypt）
-5. `sign(密文)` — 加签（needSign）
+**一次完整往返（以需要转发的请求为例）：**
 
-即：**入站 verify → decrypt → handle，出站 encrypt → sign**。加密与签名是对称配对的（sign 对应 verify，encrypt 对应 decrypt）。
+1. **入站**：Netty 解析 HTTP → `HttpServerHandler` 把 `FullHttpRequest` 转成 `HttpRequest`/`RequestContext` DTO → offload 到业务线程池 → 设置 MDC(`port`/`plugin`/`remoteIp`/`method`/`uri`) → 调用 `plugin.handle(http, request)`
+2. **插件内部**：
+   - 用 `http.path` / `http.method` / `http.headers` / `http.body` 做决策
+   - `ctx.matchRule(http.path)` 取规则 → 按需 `ctx.sign/encrypt` → `ctx.forward(...)` → `ctx.verify/decrypt`
+   - 返回 `HttpResponse`（可带 status/headers/body）
+3. **出站**：`HttpServerHandler` 把 `HttpResponse` 转成 `FullHttpResponse`（设置 Content-Length、Connection keep-alive）→ `ctx.writeAndFlush`
+4. **清理**：`finally` 中 `MDC.clear()`
 
-> 关键：出站 handler 在 pipeline 中排在 `BusinessHandler` **之前**（更靠近 head），这样 `ctx.writeAndFlush()` 反向传播时才能命中 encrypt/sign/加长度头。这是之前修复的严重 bug，插件开发者无需关心，但不要在自定义逻辑里绕过 `writeAndFlush`。
+**关键理解（与旧架构的区别）：**
+
+- **方向**：对后端是"请求出站先签后加密、响应入站先验签后解密"；对客户端的返回报文**不经过**上述加解密，除非插件在 `handle()` 里自行处理。
+- **TcpPlugin 的四个 default 密码学方法不再被网关自动调用**（`needXxx` 开关已随旧架构移除）。插件如果要加解密/加验签，必须**在 `handle()` 内主动调用 `ctx.sign/encrypt/verify/decrypt`**，并自行按 `rule.signMode` / `rule.encryptMode` 判断方向与是否启用。
+- **socket 相关操作全部在网关**：插件只做决策（要不要转发、发给谁、策略/超时），不 `new Socket()`。
+- **插件不要直接操作 Netty Channel**，只返回 `HttpResponse`，由网关统一写出。`HttpResponse.body` 会被拷进 `ByteBuf`，插件返回的 byte[] 可安全复用。
 
 ---
 
@@ -179,30 +218,32 @@ Netty pipeline 的入站从 head→tail，出站从 tail→head。网关的处�
 
 ```java
 public class CertificateContext {
-    public long   certId;    // 唯一引用，对应 certificate_info.id
+    public long   certId;    // 唯一引用，对应 gw_certificate_info.id
     public String certType;  // SIGN / ENCRYPT（可选，调试用）
     public String certName;  // 证书名称（可选，调试用）
 }
 ```
 
-字段来源（`PortConfig`）：
+字段来源（`ForwardRule`，由 `ctx.matchRule(url)` 返回）：
 
-- **签名类**（`verify`/`sign`）：`signCertId`（指向 `certificate_info.id`，该记录 `cert_type=SIGN`）
-- **加密类**（`decrypt`/`encrypt`）：`encryptCertId`（指向 `certificate_info.id`，该记录 `cert_type=ENCRYPT`）
+- **签名类**（`verify`/`sign`）：`rule.signCertId`（网关由 `rule.signCertName` 解析得到）
+- **加密类**（`decrypt`/`encrypt`）：`rule.encryptCertId`（网关由 `rule.encryptCertName` 解析得到）
 
-证书对应的设备连接（serverURL / password / 厂商等）统一存于 `certificate_info` 表，由网关注册的 `CryptoService` 按编号查表并路由到对应厂商设备客户端，**插件无需也无法拿到这些凭据**。
+证书对应的设备连接（serverURL / password / 厂商等）统一存于 `gw_certificate_info` 表，由网关注册的 `CryptoService` 按编号查表并路由到对应厂商设备客户端，**插件无需也无法拿到这些凭据**。证书按 url 规则绑定，不同 url 可使用不同证书（或不使用）。
 
 ---
 
 ## 六、证书托管用法（standard / custom）
 
-### 5.1 标准插件：开箱即用
+### 5.1 按规则绑定证书（新架构）
 
-什么都不写，4 个密码学方法默认委托网关 `CryptoService`：
+证书不再挂在端口上，而是绑定在 `gw_forward_rule`：
 
-1. 端口配置 `needDecrypt/needEncrypt/needVerify/needSign` 打开；
-2. 端口 `signCertId` / `encryptCertId` 填上对应 `certificate_info.id`（记录需启用、且类型匹配）；
-3. 启动后，报文自动经过对应厂商的加密机/签名机。
+1. 在 `gw_certificate_info` 配好证书设备（含 `vendor`）；
+2. 通过 `/rule/add` 配置转发规则，填 `encryptCertName`/`signCertName`（证书名称）与 `encryptMode`/`signMode`（0不启用/1加密加签/2解密解签）；
+3. 插件在 `handle()` 内 `ctx.matchRule(url)` 拿到规则（含网关解析好的 `encryptCertId`/`signCertId`），按需调用 `ctx.encrypt/sign`，无需自己读证书表。
+
+> 旧的 pipeline 自动加解密 handler（Sign/Verify/Encrypt/Decrypt）已移除——一个端口按 url 走不同规则、不同证书，加解密只能由插件在 `handle()` 内按规则决定。
 
 ### 5.2 在 handle() 内主动调用托管加解密
 
@@ -234,7 +275,7 @@ public byte[] decrypt(byte[] msg, CertificateContext ctx) throws Exception {
 
 ### 5.4 设备线协议（厂商实现） = 扩展点
 
-网关内置 `CryptoServiceImpl` + `CryptoDeviceClientFactory`，按 `certificate_info.vendor` 路由到对应厂商实现。新增厂商只需：
+网关内置 `CryptoServiceImpl` + `CryptoDeviceClientFactory`，按 `gw_certificate_info.vendor` 路由到对应厂商实现。新增厂商只需：
 
 1. 实现 `SigningMachineClient` / `EncryptionMachineClient`（含 `vendor()`）；
 2. 在 `Bootstrap` 注册一行 `cryptoFactory.register(new XxxClient());`
@@ -247,18 +288,18 @@ public byte[] decrypt(byte[] msg, CertificateContext ctx) throws Exception {
 
 ### 1. 建工程
 
-用 Maven/Gradle 建独立工程，**只需依赖网关的接口相关类**（`TcpPlugin`、`CertificateContext`），且 scope 设为 `provided`——运行时由网关的父 ClassLoader 提供，不要打进 JAR。
+用 Maven/Gradle 建独立工程，依赖 `plugin-api`（包含 `TcpPlugin`、`PluginContext`、`HttpRequest` 等契约类），scope 设为 `provided`——运行时由网关的父 ClassLoader 提供，不要打进 JAR。
 
 ```xml
 <dependency>
-    <groupId>com.yourorg</groupId>
-    <artifactId>tcp-gateway</artifactId>
-    <version>1.0.0</version>
+    <groupId>com.baiym</groupId>
+    <artifactId>plugin-api</artifactId>
+    <version>1.0-SNAPSHOT</version>
     <scope>provided</scope>
 </dependency>
 ```
 
-> 若网关未发布到私服，可把 `TcpPlugin.java` / `CertificateContext.java` 复制到插件工程编译（保持包名 `plugin` / `model` 完全一致），但打包时**排除**这两个类，避免与网关的类冲突。
+> 若未发布到私服，可先在本地安装 `plugin-api` 模块（`mvn -pl plugin-api install`），再按上述坐标依赖。
 
 ### 2. 实现接口
 
@@ -275,10 +316,9 @@ public class EchoPlugin implements TcpPlugin {
     public EchoPlugin() {}
 
     @Override
-    public byte[] handle(byte[] msg) throws Exception {
-        String req = new String(msg, StandardCharsets.UTF_8);
-        String resp = "echo: " + req;
-        return resp.getBytes(StandardCharsets.UTF_8);
+    public HttpResponse handle(HttpRequest http, RequestContext request) throws Exception {
+        String resp = "echo: " + http.bodyText(StandardCharsets.UTF_8);
+        return HttpResponse.ok(resp);
     }
 
     // 可选：接入真实加密机时重写（仍只能拿到证书编号 ctx.certId）
@@ -305,24 +345,24 @@ public class EchoPlugin implements TcpPlugin {
 
 1. **必须有 public 无参构造函数**。网关用 `clazz.getDeclaredConstructor().newInstance()` 实例化，没有无参构造直接抛异常。
 2. **必须 `implements plugin.TcpPlugin`**，否则加载时抛 `插件未实现 TcpPlugin`。
-3. **`handle` 可返回 null**（表示不回包），但 **`decrypt` 不可返回 null**（会被判为解密失败并关闭连接）。
+3. **`handle` 可返回 null**（表示不回包）。四个密码学方法是可选覆写点，网关不自动调用；返回值约定由插件自行负责。
 4. **线程安全**：同一端口的所有连接**共享同一个插件实例**（连接建立时把 holder 里的实例引用挂到连接上）。插件成员变量若有可变状态，必须自行保证并发安全；推荐**无状态**实现。
 5. **不要在插件里持有 Netty 的 `Channel`/`ctx`**，也不要缓存跨连接的状态。
 6. **依赖隔离**：插件的第三方依赖需打进插件 JAR（fat-jar）或放到 classpath；每个插件用独立 `URLClassLoader` 加载，父加载器是网关的 AppClassLoader。避免与网关已有依赖（Netty、fastjson2、slf4j）版本冲突。
 7. **异常处理**：`handle` 抛异常会向上传播导致连接异常关闭；建议在插件内 try/catch 并返回业务错误码报文。
-8. **入参/返回都是 `byte[]`**：分包由网关的长度头解码器负责，插件拿到的是**一条完整消息**的字节，不需要自己处理粘包/拆包。
+8. **入参/返回是 HTTP DTO**：`handle(HttpRequest, HttpResponse)` 中仅 body 为 `byte[]`；网关用 `HttpServerCodec` + `HttpObjectAggregator`（上限 10MB）聚合成完整 HTTP 请求后再交给插件。
 
 ---
 
 ## 九、注册与使用（管理 API）
 
-管理端为 JDK 内置 HttpServer，**默认仅绑定 `127.0.0.1:9000`**（`DefaultParam.HTTP_ADMIN`）。若 `ADMIN_TOKEN` 非空，所有请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
+管理端由 **Spring Boot 内嵌 Tomcat**（Spring MVC）承载，**默认仅绑定 `127.0.0.1:9000`**（见 `application.yml` 的 `server.address` / `server.port`）。若 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）非空，请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
 
 | 方法 | 路径 | 参数 | 说明 |
 |------|------|------|------|
 | 保存/更新配置并启动 | `POST /update` | body: PortConfig(JSON) | 不存在则创建启动，存在则热更新 |
-| 启动 | `POST /start` | `?port=8001,8002`（省略=全量启用项） | 已运行的端口走热更新 |
-| 停止 | `POST /stop` | `?port=8001`（省略=全部） | |
+| 启动 | `GET /start` | `?port=8001,8002`（省略=全量启用项） | 已运行的端口走热更新 |
+| 停止 | `GET /stop` | `?port=8001`（省略=全部） | |
 | 列表/状态 | `GET /list` | 无 | 返回各端口运行状态 |
 
 ### 注册一个插件端口
@@ -334,11 +374,6 @@ curl -X POST http://127.0.0.1:9000/update \
     "port": 8001,
     "jarPath": "/opt/gateway/plugins/echo-plugin.jar",
     "className": "com.yourorg.plugin.EchoPlugin",
-    "lengthHeaderLength": 2,
-    "needDecrypt": false,
-    "needEncrypt": false,
-    "needVerify": false,
-    "needSign": false,
     "status": 1
   }'
 ```
@@ -347,7 +382,7 @@ curl -X POST http://127.0.0.1:9000/update \
 
 ### 热更新（改插件 JAR / 换实现）
 
-替换 JAR 文件（建议改文件名带版本，如 `echo-plugin-v2.jar`）后，再次 `POST /update` 或 `POST /start?port=8001`：
+替换 JAR 文件（建议改文件名带版本，如 `echo-plugin-v2.jar`）后，再次 `POST /update` 或 `GET /start?port=8001`：
 
 ```bash
 curl -X POST http://127.0.0.1:9000/update \
@@ -372,17 +407,11 @@ curl -X POST http://127.0.0.1:9000/update \
 | `port` | int | — | 监听端口（必填，>0） |
 | `jarPath` | String | — | 插件 JAR 绝对路径（必填） |
 | `className` | String | — | 插件全限定类名（必填） |
-| `lengthHeaderLength` | int | 2 | 长度头字节数：`0`=无长度头整帧透传（RawFrameDecoder），`2`/`4`=定长头。**不接受其它值** |
-| `needDecrypt` | boolean | true | 是否调用 `decrypt` |
-| `needEncrypt` | boolean | true | 是否调用 `encrypt` |
-| `needVerify` | boolean | true | 是否调用 `verify` |
-| `needSign` | boolean | true | 是否调用 `sign` |
-| `signCertId` | long | 0 | 签名证书引用，指向 `certificate_info.id`（`cert_type=SIGN`，启用态） |
-| `encryptCertId` | long | 0 | 加密证书引用，指向 `certificate_info.id`（`cert_type=ENCRYPT`，启用态） |
 | `status` | int | 1 | 1=启用(ACTIVE)，0=停用 |
 
-> ⚠️ **长度头**：Netty 的 `LengthFieldBasedFrameDecoder` 只接受 `1/2/3/4/8` 字节长度字段。网关约定用 `2`/`4`；`0` 是特殊值，走 `RawFrameDecoder` 整帧透传（适合无固定协议头的场景）。不要填 1/3/8 之外的非法值。
-> 最大帧长 10MB（`DefaultParam.NETTY.MAX_FRAME_LENGTH`）。
+> 证书与转发配置已移至 `gw_forward_rule`（通过 `encryptCertName`/`signCertName` 绑定证书，由 `encryptMode`/`signMode` 决定加解密/加签），`PortConfig` 不再持有证书引用。
+
+> 网关按标准 HTTP 解析请求，最大请求体 10MB（`DefaultParam.NETTY.MAX_FRAME_LENGTH`，由 `HttpObjectAggregator` 限制）。
 
 ---
 
@@ -393,14 +422,14 @@ curl -X POST http://127.0.0.1:9000/update \
 - 加解密/签名对接外部服务时做好超时与重试，避免阻塞 Netty 线程；重 I/O 场景考虑内部线程池。
 - 返回业务错误时用**约定的错误码报文**，而不是抛异常关连接。
 - 发布新版本用**新 JAR 文件名**，便于回滚与避免文件锁。
-- 上线前用小流量端口验证 `lengthHeaderLength` 与客户端协议一致。
+- 上线前用小流量端口验证请求 method/path/headers 与后端 nginx 的路由配置一致。
 
 **常见坑**
 - ❌ 忘记无参构造 → 加载即失败。
 - ❌ `className` 写成文件名或漏包名 → `ClassNotFoundException`。
 - ❌ `decrypt` 返回 null → 连接被关闭。
 - ❌ 把 Netty/fastjson 等打进插件 fat-jar 且版本不一致 → 类冲突。
-- ❌ 客户端未按 `lengthHeaderLength` 加长度头 → 分包错乱或连接卡住。
+- ❌ 客户端发送非标准 HTTP 报文 → `HttpServerCodec` 解析失败，连接被关闭。
 - ❌ 在 `handle` 里做长耗时同步调用 → 拖垮 worker 线程，影响同端口其它连接。
 
 ---
@@ -409,6 +438,6 @@ curl -X POST http://127.0.0.1:9000/update \
 
 1. 写 `EchoPlugin implements TcpPlugin`，实现 `handle`，无参构造。
 2. `mvn package` → `echo-plugin.jar`，放到 `/opt/gateway/plugins/`。
-3. `POST /update` 注册端口 8001，`needXxx` 全 false（先跑通业务）。
-4. `telnet 127.0.0.1 8001` 或写客户端（按 2 字节长度头），发消息看到 `echo: ...`。
-5. 需要加解密/签名时，把 `needDecrypt/needEncrypt/needVerify/needSign` 打开，并在 `certificate_info` 配好证书设备（含 `vendor`），端口填 `signCertId` / `encryptCertId` 指向对应记录；标准插件无需写加解密代码即生效。
+3. `POST /update` 注册端口 8001（先跑通业务）。
+4. 用 HTTP 客户端发标准请求（如 `curl http://127.0.0.1:8001/...`），看到 `echo: ...` 响应。
+5. 需要转发/加解密时，用 `/rule/add` 配 url 规则（含证书名与加解密模式），插件在 `handle()` 内 `ctx.matchRule(url)` 后按需 `ctx.encrypt/sign` 并 `ctx.forward(...)`。

@@ -1,39 +1,50 @@
 package repository;
 
-import Util.JdbcUtil;
 import model.PortConfig;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 
-import java.sql.Connection;
-import java.sql.SQLException;
-import java.util.HashMap;
+import java.sql.PreparedStatement;
 import java.util.List;
 
 /**
- * PortConfig 数据库实现
+ * PortConfig DAO：JdbcTemplate + 显式 RowMapper，无反射映射。
  */
 public class PortConfigDaoImpl implements PortConfigDao {
 
-    private final Connection conn;
+    private static final RowMapper<PortConfig> ROW_MAPPER = (rs, rowNum) -> {
+        PortConfig c = new PortConfig();
+        c.id = JdbcValues.readLong(rs, "id");
+        c.port = JdbcValues.readInt(rs, "port");
+        c.jarPath = rs.getString("jar_path");
+        c.className = rs.getString("class_name");
+        c.status = JdbcValues.readInt(rs, "status");
+        c.createTime = JdbcValues.readLong(rs, "create_time");
+        c.updateTime = JdbcValues.readLong(rs, "update_time");
+        return c;
+    };
 
-    public PortConfigDaoImpl(Connection conn) {
-        this.conn = conn;
+    private final JdbcTemplate jdbc;
+
+    public PortConfigDaoImpl(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
     }
 
     @Override
-    public List<PortConfig> findAllEnabled() throws SQLException {
-        String sql = "SELECT * FROM port_config WHERE status = 1";
-        return JdbcUtil.ListQueryByDataBean(conn, PortConfig.class, sql);
+    public List<PortConfig> findAllEnabled() {
+        return jdbc.query("SELECT * FROM gw_port_config WHERE status = 1", ROW_MAPPER);
     }
 
     @Override
-    public PortConfig findByPort(int port) throws SQLException {
-        String sql = "SELECT * FROM port_config WHERE port = ?";
-        List<PortConfig> list = JdbcUtil.ListQueryByDataBean(conn, PortConfig.class, sql, new Object[]{port});
+    public PortConfig findByPort(int port) {
+        List<PortConfig> list = jdbc.query("SELECT * FROM gw_port_config WHERE port = ?", ROW_MAPPER, port);
         return list.isEmpty() ? null : list.get(0);
     }
 
     @Override
-    public void saveOrUpdate(PortConfig config) throws SQLException {
+    public void saveOrUpdate(PortConfig config) {
         if (config.id > 0) {
             update(config);
         } else {
@@ -42,48 +53,34 @@ public class PortConfigDaoImpl implements PortConfigDao {
     }
 
     @Override
-    public void delete(int port) throws SQLException {
-        String sql = "DELETE FROM port_config WHERE port = ?";
-        JdbcUtil.executeUpdate(conn, sql, new Object[]{port});
+    public void delete(int port) {
+        jdbc.update("DELETE FROM gw_port_config WHERE port = ?", port);
     }
 
-    private void insert(PortConfig config) throws SQLException {
-        HashMap<String, Object> colMap = new HashMap<>();
-        colMap.put("jar_path", config.jarPath);
-        colMap.put("class_name", config.className);
-        colMap.put("length_header_length", config.lengthHeaderLength);
-        colMap.put("need_decrypt", config.needDecrypt ? 1 : 0);
-        colMap.put("need_encrypt", config.needEncrypt ? 1 : 0);
-        colMap.put("need_verify", config.needVerify ? 1 : 0);
-        colMap.put("need_sign", config.needSign ? 1 : 0);
-        // 证书引用（取代原 10 个内联设备字段）
-        colMap.put("sign_cert_id", config.signCertId);
-        colMap.put("encrypt_cert_id", config.encryptCertId);
-        colMap.put("status", config.status);
-        // v2 转发字段（snake_case 列名，见 DATABASE 已知坑）
-        colMap.put("server_group_name", config.serverGroupName);
-        colMap.put("forward_strategy", config.forwardStrategy);
-        colMap.put("forward_timeout_ms", config.forwardTimeoutMs);
-        JdbcUtil.executeInsert(conn, "port_config", colMap);
+    private void insert(PortConfig config) {
+        long now = System.currentTimeMillis();
+        String sql = "INSERT INTO gw_port_config(port, jar_path, class_name, status, create_time, update_time) "
+                + "VALUES(?,?,?,?,?,?)";
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(sql, new String[]{"id"});
+            ps.setInt(1, config.port);
+            ps.setString(2, config.jarPath);
+            ps.setString(3, config.className);
+            ps.setInt(4, config.status);
+            ps.setLong(5, now);
+            ps.setLong(6, now);
+            return ps;
+        }, keyHolder);
+        if (keyHolder.getKey() != null) {
+            config.id = keyHolder.getKey().longValue();
+        }
     }
 
-    private void update(PortConfig config) throws SQLException {
-        HashMap<String, Object> colMap = new HashMap<>();
-        colMap.put("jar_path", config.jarPath);
-        colMap.put("class_name", config.className);
-        colMap.put("length_header_length", config.lengthHeaderLength);
-        colMap.put("need_decrypt", config.needDecrypt ? 1 : 0);
-        colMap.put("need_encrypt", config.needEncrypt ? 1 : 0);
-        colMap.put("need_verify", config.needVerify ? 1 : 0);
-        colMap.put("need_sign", config.needSign ? 1 : 0);
-        // 证书引用（取代原 10 个内联设备字段）
-        colMap.put("sign_cert_id", config.signCertId);
-        colMap.put("encrypt_cert_id", config.encryptCertId);
-        colMap.put("status", config.status);
-        // v2 转发字段（snake_case 列名）
-        colMap.put("server_group_name", config.serverGroupName);
-        colMap.put("forward_strategy", config.forwardStrategy);
-        colMap.put("forward_timeout_ms", config.forwardTimeoutMs);
-        JdbcUtil.executeUpdate(conn, "port_config", colMap, "WHERE id=?", new Object[]{config.id});
+    private void update(PortConfig config) {
+        jdbc.update("UPDATE gw_port_config SET port=?, jar_path=?, class_name=?, "
+                        + "status=?, update_time=? WHERE id=?",
+                config.port, config.jarPath, config.className, config.status,
+                System.currentTimeMillis(), config.id);
     }
 }

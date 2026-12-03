@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 设备客户端厂商路由工厂。
  * <p>
- * 各厂商实现在 Bootstrap 启动时 register；运行时按 certificate_info.vendor
+ * 各厂商实现在 Bootstrap 启动时 register；运行时按 gw_certificate_info.vendor
  * 归一化后查找对应实现，CryptoServiceImpl 不感知厂商差异。
  * <p>
  * 新增厂商 = 新增一个实现类 + 在 Bootstrap 注册一行，无需改动 CryptoService / 插件 / 管道。

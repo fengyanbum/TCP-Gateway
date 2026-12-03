@@ -1,7 +1,8 @@
 package Util;
 
 import com.github.luben.zstd.Zstd;
-
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -9,11 +10,21 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.Vector;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class StrTools {
+
+    private static final Logger log = LoggerFactory.getLogger(StrTools.class);
 
     // static char BACKSLASHASCII = (char) 92;
     public static final String BACKSLASH = "\\\\";
@@ -401,13 +412,13 @@ public class StrTools {
                     macAddress = sb.toString();
 //                    System.out.println("MAC 地址: " + sb);
                 } else {
-                    System.out.println("无法获取 MAC 地址");
+                    log.warn("无法获取 MAC 地址");
                 }
             } else {
-                System.out.println("无法获取网络接口");
+                log.warn("无法获取网络接口");
             }
         } catch (Exception e) {
-            System.out.println("获取 MAC 地址失败: " + e.getMessage());
+            log.warn("获取 MAC 地址失败", e);
         }
         return macAddress;
     }

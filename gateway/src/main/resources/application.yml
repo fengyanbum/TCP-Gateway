@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: tcp-gateway
+  datasource:
+    # SQLite 数据库文件路径复用 gateway.db-path，可被 --gateway.db-path=xxx 覆盖
+    url: jdbc:sqlite:${gateway.db-path:data/tcp_gateway.db}
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      pool-name: gateway-db-pool
+      # SQLite 为本地文件库，写并发有限，小池即可
+      maximum-pool-size: 4
+      minimum-idle: 1
+      connection-timeout: 5000
+      # 连接最大存活 4 分钟（< 中间设备 300s 空闲超时），避免拿到已被静默断开的连接
+      max-lifetime: 240000
+      # 每 60 秒对空闲连接做一次保活探测（Hikari 要求 >= 30s 且 < max-lifetime）
+      keepalive-time: 60000
+      # 借用前校验，失效连接立即淘汰重建
+      connection-test-query: SELECT 1
+      data-source-properties:
+        # SQLite 忙等待，避免并发写时立即抛 SQLITE_BUSY
+        busy_timeout: 5000
+
+server:
+  # 仅绑定回环地址，避免管理 API 暴露到所有网口
+  address: 127.0.0.1
+  port: 9000
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+gateway:
+  # SQLite 数据库文件路径（可通过 --gateway.db-path=xxx 覆盖）
+  db-path: data/tcp_gateway.db
+  # 管理 API 访问令牌；空串表示关闭鉴权（便于本地调试）
+  # 生产环境务必设置，并通过环境变量 GATEWAY_ADMIN_TOKEN 注入
+  admin-token: ${GATEWAY_ADMIN_TOKEN:}

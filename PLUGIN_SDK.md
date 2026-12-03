@@ -24,13 +24,17 @@
 
 | 类 | 作用 |
 |---|---|
-| `TcpPlugin` | 插件主接口：`handle(byte[])` + 可选 `init/sign/decrypt/encrypt/verify/resolveStatusCode/isSuccess` |
-| `PluginContext` | 网关注入的能力：`forward(...)` 转发、`getGroup(...)`、按编号 `sign/decrypt/encrypt/verify` |
-| `ForwardResult` | 转发聚合结果（`body` + `statusCode`） |
-| `ForwardStrategy` | 4 种聚合策略：`FIRST_RESPONSE` / `LAST_RESPONSE` / `FIRST_SUCCESS` / `FIRST_FAILURE` |
-| `ServerGroup` / `ServerNode` | 服务器组 / 节点定义 |
+| `TcpPlugin` | 插件主接口：`handle(HttpRequest, RequestContext)` + 可选 `init/sign/decrypt/encrypt/verify/resolveStatusCode/isSuccess` |
+| `PluginContext` | 网关注入的**底层能力**：`matchRule(url)` 规则匹配、`forward(rule, http, payload[, strategy, timeoutMs])` HTTP 转发（method/headers 透传、path 按 targetUrl 改写、解析完整 HTTP 响应）、`resolveCertId`、按编号 `sign/decrypt/encrypt/verify` |
+| `ForwardRule` | 转发规则 DTO：`receiveUrl`/`matchType`/`encryptMode`/`signMode`/`encryptCertId`/`signCertId`/`targets` 等 |
+| `ForwardTarget` | 转发目标：`host`/`port` |
+| `MatchType` | URL 匹配方式：`EXACT`(0) 精确 / `PREFIX`(1) 前导 |
+| `ForwardResult` | 转发结果（`statusCode` 取后端 HTTP 状态码 + `headers` 后端响应头 + `body` + `target` + `elapsedMs` + `success`） |
+| `ForwardStrategy` | 多目标聚合策略：`FIRST_RESPONSE` / `LAST_RESPONSE` / `FIRST_SUCCESS` / `FIRST_FAILURE` |
 | `CryptoService` | 统一加解密服务接口（网关实现，插件默认方法委托它） |
 | `CryptoServiceRegistry` | 全局持有器：`setInstance` / `getInstance` |
+
+> **架构原则**：网关只提供能力（查规则、HTTP 收发、加解密、证书解析），**所有业务决策由插件在 `handle()` 内完成**——解析 url、匹配规则、决定是否加密/加签、单目标还是多目标、聚合策略与超时。旧 `server_group` 机制已废弃。
 
 **`model` 包**
 
@@ -100,10 +104,8 @@ mvn install -pl plugin-api -am -DskipTests
 ```java
 package com.yourco;
 
-import plugin.TcpPlugin;
-import plugin.PluginContext;
-import plugin.ForwardStrategy;
-import plugin.ForwardResult;
+import plugin.*;
+import java.nio.charset.StandardCharsets;
 
 public class YourPlugin implements TcpPlugin {
 
@@ -113,15 +115,39 @@ public class YourPlugin implements TcpPlugin {
     public void init(PluginContext ctx) { this.ctx = ctx; }
 
     @Override
-    public byte[] handle(byte[] msg) throws Exception {
-        // 1) 固定格式返回（如心跳应答），不转发
-        // 2) 下发：ctx.forward("组名", msg, ForwardStrategy.FIRST_SUCCESS, 3000)
-        ForwardResult r = ctx.forward("default", msg, ForwardStrategy.FIRST_SUCCESS, 3000);
-        return (r != null && r.body != null) ? r.body : new byte[0];
-    }
+    public HttpResponse handle(HttpRequest http, RequestContext request) throws Exception {
+        // 0) 网关已解析 HTTP：method/path/headers/body；request.remoteIp 为 XFF 解析后的真实 IP
+        log.info("来自 {} 的请求: {} {}", request.remoteIp, http.method, http.path);
+        if ("GET".equalsIgnoreCase(http.method) && "/ping".equalsIgnoreCase(http.path)) {
+            return HttpResponse.ok("PONG");
+        }
 
-    // 个性化加解密：整方法覆写即可，参数 CertificateContext 仅含编号，无 password
-    // @Override public byte[] sign(byte[] m, model.CertificateContext c) { ... }
+        // 1) 网关按 port+url 匹配规则（精确优先，前导取最长）
+        ForwardRule rule = ctx.matchRule(http.path);
+        if (rule == null || rule.targets == null || rule.targets.isEmpty()) {
+            return HttpResponse.status(404, "ERR_NO_ROUTE");
+        }
+
+        // 2) 插件按规则决定是否加签/加密
+        byte[] out = http.body;
+        if (rule.signMode == 1 && rule.signCertId > 0)    out = ctx.sign(rule.signCertId, out);
+        if (rule.encryptMode == 1 && rule.encryptCertId > 0) out = ctx.encrypt(rule.encryptCertId, out);
+
+        // 3) HTTP 转发：单目标直达 / 多目标按策略聚合
+        //    网关构造完整 HTTP 请求：method/headers 透传，path 按 rule.targetUrl 改写；
+        //    ForwardResult.statusCode 取后端 HTTP 状态码，r.headers 为后端响应头。
+        ForwardResult r = ctx.forward(rule, http, out);
+
+        byte[] body = r == null ? null : r.body;
+        if (body == null) return HttpResponse.ok(new byte[0]);
+
+        // 4) 对响应解签/解密
+        if (rule.signMode == 2 && rule.signCertId > 0 && !ctx.verify(rule.signCertId, body)) {
+            return HttpResponse.status(502, "ERR_SIGN");
+        }
+        if (rule.encryptMode == 2 && rule.encryptCertId > 0) body = ctx.decrypt(rule.encryptCertId, body);
+        return HttpResponse.ok(body);
+    }
 }
 ```
 
@@ -133,9 +159,39 @@ mvn package
 jar tf target/your-plugin.jar | grep -E "^plugin/|^model/" && echo "FAIL 契约被打进" || echo "OK 铁律满足"
 ```
 
-### 3.5 注册到网关
+### 3.5 配置转发规则（管理 API）
 
-通过管理 API（端口 9000）上传 JAR 并绑定端口，详见 `PLUGIN_GUIDE.md` 第九节。
+规则通过管理 API 配置，字段（JSON）与 `ForwardRule` DTO 对应：
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d '{
+    "port": 8080,
+    "receiveUrl": "/api/data",
+    "matchType": 0,
+    "targetUrl": "/backend",
+    "encryptMode": 0, "signMode": 0,
+    "encryptCertName": "", "signCertName": "",
+    "strategy": 3, "timeoutMs": 3000,
+    "targets": [{"host":"127.0.0.1","port":9090},{"host":"127.0.0.1","port":9091}]
+  }' http://127.0.0.1:9000/rule/add
+
+curl http://127.0.0.1:9000/rule/list?port=8080
+curl -X DELETE http://127.0.0.1:9000/rule/delete/1
+```
+
+字段说明：
+- `matchType`：`0`=精确匹配、`1`=前导匹配（精确优先，前导取最长前缀）
+- `encryptMode`/`signMode`：`0`=不启用、`1`=加密/加签、`2`=解密/解签
+- `encryptCertName`/`signCertName`：证书名称（指向 `gw_certificate_info.cert_name`），网关解析为 certId 注入 DTO
+- `strategy`：`1`=FIRST_RESPONSE `2`=LAST_RESPONSE `3`=FIRST_SUCCESS `4`=FIRST_FAILURE（仅多目标时插件可用）
+- `targets`：1 个=单目标直达；多个=插件可并行扇出聚合
+
+> 注意：枚举字段须传数字或名称（如 `matchType:0` 或 `"EXACT"`），不要传 `{"code":0}` 对象形式。
+
+### 3.6 注册插件到网关
+
+通过管理 API（端口 9000）的 `/update` 配置本地 `jarPath` 绑定插件 JAR，详见 `PLUGIN_GUIDE.md` 第九节。
 
 ---
 

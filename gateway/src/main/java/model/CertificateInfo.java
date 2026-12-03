@@ -15,6 +15,8 @@ public class CertificateInfo {
     public String certSN;
 
     public String extData;
+    /** 证书到期时间，8 位 yyyyMMdd（如 20261231）；空串表示未设置 */
+    public String expireTime = "";
     public int status = 1;
     public long createTime;
     public long updateTime;

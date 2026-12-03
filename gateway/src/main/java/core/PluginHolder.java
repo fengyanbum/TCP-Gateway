@@ -1,5 +1,7 @@
 package core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import plugin.PluginContext;
 import plugin.TcpPlugin;
 
@@ -7,6 +9,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 // 热更新核心
 public class PluginHolder {
+
+    private static final Logger log = LoggerFactory.getLogger(PluginHolder.class);
 
     private final AtomicReference<TcpPlugin> ref = new AtomicReference<>();
     private final AtomicReference<ClassLoader> loaderRef = new AtomicReference<>();
@@ -60,7 +64,8 @@ public class PluginHolder {
         if (loader instanceof AutoCloseable) {
             try {
                 ((AutoCloseable) loader).close();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.debug("关闭插件 ClassLoader 失败", e);
             }
         }
     }

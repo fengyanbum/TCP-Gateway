@@ -1,54 +1,27 @@
 package core;
 
-import api.AdminController;
-import api.AdminHttpServer;
-import model.PortConfig;
-import plugin.CryptoService;
-import plugin.CryptoServiceRegistry;
-import repository.CertificateInfoDao;
-import repository.ConfigRepository;
-import repository.SqliteConfigRepository;
+import app.GatewayApplication;
+import org.springframework.boot.SpringApplication;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
+/**
+ * 兼容入口：保留原有 java -cp ... core.Bootstrap [dbPath] 启动方式。
+ * <p>
+ * 实际启动委托给 {@link GatewayApplication}（Spring Boot）。第一个命令行参数若不以 -- 开头，
+ * 视为 dbPath 并转换为 --gateway.db-path，保持与原版一致。
+ */
 public class Bootstrap {
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        SpringApplication.run(GatewayApplication.class, normalize(args));
+    }
 
-        // 使用SQLite实现（自动创建数据库和表）
-        String dbPath = args.length > 0 ? args[0] : "data/tcp_gateway.db";
-        ConfigRepository repo = new SqliteConfigRepository(dbPath);
-
-        // 证书统一管理：构造厂商路由工厂 → 注册设备客户端（含占位实现）→ 注册 CryptoService
-        CryptoDeviceClientFactory cryptoFactory = new CryptoDeviceClientFactory();
-        cryptoFactory.register(new UnsupportedSigningClient());
-        cryptoFactory.register(new UnsupportedEncryptionClient());
-        CertificateInfoDao certDao = repo.getCertificateInfoDao();
-        CryptoService cryptoService = new CryptoServiceImpl(certDao, cryptoFactory);
-        CryptoServiceRegistry.setInstance(cryptoService);
-
-        // v2 转发：转发扇出线程池（全局单例，供 PluginContextImpl 使用）
-        ExecutorService forwardExecutor = Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "forward-");
-            t.setDaemon(true);
-            return t;
-        });
-
-        ServerManager manager = new ServerManager(repo.getServerGroupRepository(), forwardExecutor);
-
-        AdminController controller = new AdminController(manager, repo);
-
-        // ⭐ 自动恢复
-        for (PortConfig config : repo.getPortConfigDao().findAllEnabled()) {
-            try {
-                manager.start(config);
-            } catch (Exception e) {
-                System.err.println("端口恢复失败: " + config.port);
-                e.printStackTrace();
-            }
+    private static String[] normalize(String[] args) {
+        if (args.length == 0 || args[0].startsWith("--")) {
+            return args;
         }
-
-        new AdminHttpServer(controller).start(9000);
+        String[] out = new String[args.length];
+        out[0] = "--gateway.db-path=" + args[0];
+        System.arraycopy(args, 1, out, 1, args.length - 1);
+        return out;
     }
 }

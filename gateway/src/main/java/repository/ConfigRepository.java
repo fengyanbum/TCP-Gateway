@@ -1,6 +1,6 @@
 package repository;
 
-import core.ServerGroupRepository;
+import core.ForwardRuleRepository;
 
 /**
  * 通用配置存储接口
@@ -17,6 +17,6 @@ public interface ConfigRepository {
 
     ServerStatusInfoDao getServerStatusInfoDao();
 
-    /** 服务器组仓储（v2 转发） */
-    ServerGroupRepository getServerGroupRepository();
+    /** 转发规则仓储（url 路由） */
+    ForwardRuleRepository getForwardRuleRepository();
 }

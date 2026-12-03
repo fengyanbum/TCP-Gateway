@@ -1,9 +1,18 @@
 package Util;
 
-import java.io.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Properties;
 
 public class JarFileTools {
+
+    private static final Logger log = LoggerFactory.getLogger(JarFileTools.class);
 
     private static final boolean runInJar;
     private static String jarPath;
@@ -12,7 +21,7 @@ public class JarFileTools {
         String classPath = System.getProperty("java.class.path").split("[:;]")[0];
         runInJar = classPath.indexOf(".jar") > 0;
         if (runInJar) {
-            System.out.println("in jar");
+            log.debug("以 JAR 方式运行");
             File jarFile = new File(classPath);
             if (jarFile.isFile()) {
                 jarFile = new File(jarFile.getAbsolutePath());
@@ -21,13 +30,13 @@ public class JarFileTools {
                 jarPath = classPath;
             }
         } else {
-            System.out.println("in ide");
+            log.debug("以 IDE 方式运行");
             jarPath = System.getProperty("user.dir");
             if (!jarPath.endsWith("target")) {
                 jarPath = jarPath + "/target";
             }
         }
-        System.out.println("jarPath:" + jarPath);
+        log.info("jarPath: {}", jarPath);
     }
 
     /**
@@ -87,7 +96,7 @@ public class JarFileTools {
                 pop.store(out, null);
                 out.close();
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("写属性文件失败: {}", popFile, e);
             }
         });
         Runtime.getRuntime().addShutdownHook(hook);
@@ -96,7 +105,7 @@ public class JarFileTools {
 
     public static InputStream getResource(String resourcePath) {
         ClassLoader cl = JarFileTools.class.getClassLoader();
-        System.out.println("load resource:" + resourcePath);
+        log.debug("加载资源: {}", resourcePath);
         return cl.getResourceAsStream(resourcePath);
     }
 }

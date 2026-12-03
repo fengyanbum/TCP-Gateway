@@ -9,7 +9,7 @@ import java.util.Optional;
 /**
  * 统一加解密 / 加验签服务实现（网关内部）。
  * <p>
- * 按证书编号查 certificate_info，校验类型与启用状态，再按 vendor 路由到
+ * 按证书编号查 gw_certificate_info，校验类型与启用状态，再按 vendor 路由到
  * 对应厂商设备客户端。查不到 / 禁用 / 类型不符 / 无厂商实现 均抛清晰异常（不静默透传）。
  */
 public class CryptoServiceImpl implements CryptoService {

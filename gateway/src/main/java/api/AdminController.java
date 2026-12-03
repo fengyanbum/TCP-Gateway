@@ -1,77 +1,64 @@
 package api;
 
+import Util.DefaultParam;
 import com.alibaba.fastjson2.JSON;
-import core.ServerGroupRepository;
+import core.ForwardRuleRepository;
 import core.ServerManager;
 import model.PortConfig;
-import plugin.ServerGroup;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import plugin.ForwardRule;
 import repository.ConfigRepository;
-import Util.DefaultParam;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 管理 API 业务层：端口生命周期 + url 转发规则 CRUD。
+ */
 public class AdminController {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminController.class);
 
     private final ServerManager manager;
     private final ConfigRepository repo;
-    private final ServerGroupRepository groupRepo;
+    private final ForwardRuleRepository ruleRepo;
 
     public AdminController(ServerManager manager, ConfigRepository repo) {
         this.manager = manager;
         this.repo = repo;
-        this.groupRepo = repo.getServerGroupRepository();
+        this.ruleRepo = repo.getForwardRuleRepository();
     }
 
-    // =========================
-    // 保存
-    // =========================
+    // ========================= 端口管理 =========================
+
     public String save(PortConfig config) {
         try {
-
             validate(config);
-
             repo.getPortConfigDao().saveOrUpdate(config);
-
             return ok("save success");
-
         } catch (Exception e) {
+            log.error("保存端口配置失败", e);
             return fail(e.getMessage());
         }
     }
 
-    // =========================
-    // 启动
-    // =========================
     public String start(List<Integer> ports) {
-
-        int success = 0;
-        int reload = 0;
-        int fail = 0;
-
+        int success = 0, reload = 0, fail = 0;
         try {
-
             List<PortConfig> configs;
-
-            // ===== 全量 =====
             if (ports == null) {
                 configs = repo.getPortConfigDao().findAllEnabled();
             } else {
                 configs = new ArrayList<>();
                 for (Integer p : ports) {
                     PortConfig c = repo.getPortConfigDao().findByPort(p);
-                    if (c != null) {
-                        configs.add(c);
-                    }
+                    if (c != null) configs.add(c);
                 }
             }
-
             for (PortConfig config : configs) {
-
                 try {
-
-                    // ⭐ 已存在 → reload
                     if (manager.get(config.port) != null) {
                         manager.hotUpdate(config);
                         reload++;
@@ -79,195 +66,127 @@ public class AdminController {
                         manager.start(config);
                         success++;
                     }
-
                 } catch (Exception e) {
                     fail++;
-                    e.printStackTrace();
+                    log.error("启动端口失败: {}", config.port, e);
                 }
             }
-
             return ok("start success=" + success + ", reload=" + reload + ", fail=" + fail);
-
         } catch (Exception e) {
+            log.error("批量启动端口失败", e);
             return fail(e.getMessage());
         }
     }
 
-    // =========================
-    // 停止
-    // =========================
     public String stop(List<Integer> ports) {
-
-        int success = 0;
-        int skip = 0;
-
+        int success = 0, skip = 0;
         try {
-
-            // ===== 全量 =====
             if (ports == null) {
                 manager.stopAll();
                 return ok("stopAll success");
             }
-
             for (Integer p : ports) {
-
                 if (manager.get(p) == null) {
                     skip++;
                     continue;
                 }
-
                 try {
                     manager.stop(p);
                     success++;
                 } catch (Exception e) {
-                    e.printStackTrace();
+                    log.error("停止端口失败: {}", p, e);
                 }
             }
-
             return ok("stop success=" + success + ", skip=" + skip);
-
         } catch (Exception e) {
+            log.error("批量停止端口失败", e);
             return fail(e.getMessage());
         }
     }
 
-    // =========================
-    // 热更新
-    // =========================
     public String update(PortConfig config) {
-
         try {
-
             if (config == null || config.port <= 0) {
                 return fail("port非法");
             }
-
-            // ⭐ 保存到DB
             repo.getPortConfigDao().saveOrUpdate(config);
-
-            // ⭐ 不存在 → 直接启动
             if (manager.get(config.port) == null) {
-
                 manager.start(config);
                 return ok("update -> created & started");
-
             } else {
-
                 manager.hotUpdate(config);
                 return ok("update success");
             }
-
         } catch (Exception e) {
+            log.error("更新端口配置失败: {}", config.port, e);
             return fail(e.getMessage());
         }
     }
 
-    // =========================
-    // 查询
-    // =========================
     public List<Map<String, Object>> list() {
         return manager.stats();
     }
 
-    // =========================
-    // 服务器组管理（v2 转发）
-    // =========================
-    public String addGroup(ServerGroup group) {
+    // ========================= 转发规则管理 =========================
+
+    public String addRule(ForwardRule rule) {
         try {
-            if (group == null || group.name == null || group.name.isEmpty()) {
-                return fail("name不能为空");
+            if (rule == null || rule.port <= 0 || rule.receiveUrl == null || rule.receiveUrl.isEmpty()) {
+                return fail("port/receiveUrl不能为空");
             }
-            if (group.nodes == null || group.nodes.isEmpty()) {
-                return fail("nodes不能为空");
+            if (rule.targets == null || rule.targets.isEmpty()) {
+                return fail("targets不能为空");
             }
-            groupRepo.save(group);
-            return ok("group add success");
+            long id = ruleRepo.save(rule);
+            return ok("rule add success, id=" + id);
         } catch (Exception e) {
+            log.error("新增转发规则失败", e);
             return fail(e.getMessage());
         }
     }
 
-    public String updateGroup(ServerGroup group) {
+    public String updateRule(ForwardRule rule) {
         try {
-            if (group == null || group.name == null || group.name.isEmpty()) {
-                return fail("name不能为空");
+            if (rule == null || rule.id <= 0) {
+                return fail("id非法");
             }
-            ServerGroup existing = groupRepo.findByName(group.name);
-            if (existing == null) {
-                return fail("组不存在: " + group.name);
-            }
-            group.id = existing.id;
-            groupRepo.update(group);
-            return ok("group update success");
+            ruleRepo.save(rule);
+            return ok("rule update success");
         } catch (Exception e) {
+            log.error("更新转发规则失败: {}", rule.id, e);
             return fail(e.getMessage());
         }
     }
 
-    public String deleteGroup(String name) {
+    public String deleteRule(long id) {
         try {
-            if (name == null || name.isEmpty()) {
-                return fail("name不能为空");
-            }
-            groupRepo.delete(name);
-            return ok("group delete success");
+            ruleRepo.delete(id);
+            return ok("rule delete success");
         } catch (Exception e) {
+            log.error("删除转发规则失败: {}", id, e);
             return fail(e.getMessage());
         }
     }
 
-    public String listGroups() {
+    public String listRules(int port) {
         try {
-            return JSON.toJSONString(groupRepo.findAll());
+            return JSON.toJSONString(ruleRepo.findAllByPort(port));
         } catch (Exception e) {
+            log.error("查询转发规则失败: {}", port, e);
             return fail(e.getMessage());
         }
     }
 
-    // =========================
-    // 参数校验
-    // =========================
+    // ========================= 参数校验 =========================
+
     private void validate(PortConfig config) {
-
-        if (config.port <= 0) {
-            throw new RuntimeException("port非法");
-        }
-
-        if (config.jarPath == null || config.jarPath.isEmpty()) {
-            throw new RuntimeException("jarPath不能为空");
-        }
-
-        if (config.className == null || config.className.isEmpty()) {
-            throw new RuntimeException("className不能为空");
-        }
-
-        // v2 转发校验
-        if (config.serverGroupName != null && !config.serverGroupName.isEmpty()) {
-            try {
-                ServerGroup g = groupRepo.findByName(config.serverGroupName);
-                if (g == null) {
-                    throw new RuntimeException("serverGroupName 不存在: " + config.serverGroupName);
-                }
-                if (g.nodes == null || g.nodes.isEmpty()) {
-                    throw new RuntimeException("服务器组无节点: " + config.serverGroupName);
-                }
-            } catch (RuntimeException re) {
-                throw re;
-            } catch (Exception e) {
-                throw new RuntimeException("校验服务器组失败: " + e.getMessage());
-            }
-            if (config.forwardStrategy < 1 || config.forwardStrategy > 4) {
-                throw new RuntimeException("forwardStrategy 须 ∈ [1,4]");
-            }
-            if (config.forwardTimeoutMs <= 0) {
-                throw new RuntimeException("forwardTimeoutMs 须 > 0");
-            }
-        }
+        if (config.port <= 0) throw new RuntimeException("port非法");
+        if (config.jarPath == null || config.jarPath.isEmpty()) throw new RuntimeException("jarPath不能为空");
+        if (config.className == null || config.className.isEmpty()) throw new RuntimeException("className不能为空");
     }
 
-    // =========================
-    // 返回格式
-    // =========================
+    // ========================= 返回格式 =========================
+
     private String ok(String msg) {
         return "{\"code\":" + DefaultParam.HTTP_CODE.SUCCESS + ",\"msg\":\"" + msg + "\"}";
     }

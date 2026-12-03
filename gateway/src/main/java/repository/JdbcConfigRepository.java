@@ -1,35 +1,29 @@
 package repository;
 
-import core.ServerGroupRepository;
-import core.ServerGroupRepositoryImpl;
-
-import java.sql.Connection;
+import core.ForwardRuleRepository;
+import core.ForwardRuleRepositoryImpl;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
- * 基于JDBC的通用配置存储基类
+ * 基于 Spring JdbcTemplate 的通用配置存储基类。
  * <p>
- * 聚合所有DAO实现，子类可扩展特定数据库逻辑。
+ * 聚合所有 DAO 实现；无 JdbcUtil、无反射映射，SQL 与 RowMapper 显式声明。
  */
 public class JdbcConfigRepository implements ConfigRepository {
 
-    protected final Connection conn;
     private final PortConfigDao portConfigDao;
     private final CertificateInfoDao certificateInfoDao;
     private final ServerOperationLogDao serverOperationLogDao;
     private final ServerStatusInfoDao serverStatusInfoDao;
-    private final ServerGroupRepository serverGroupRepository;
+    private final ForwardRuleRepository forwardRuleRepository;
 
-    public JdbcConfigRepository(Connection conn) {
-        this.conn = conn;
-        this.portConfigDao = new PortConfigDaoImpl(conn);
-        this.certificateInfoDao = new CertificateInfoDaoImpl(conn);
-        this.serverOperationLogDao = new ServerOperationLogDaoImpl(conn);
-        this.serverStatusInfoDao = new ServerStatusInfoDaoImpl(conn);
-        this.serverGroupRepository = new ServerGroupRepositoryImpl(conn);
-    }
-
-    protected Connection getConnection() {
-        return conn;
+    public JdbcConfigRepository(JdbcTemplate jdbc, PlatformTransactionManager txManager) {
+        this.portConfigDao = new PortConfigDaoImpl(jdbc);
+        this.certificateInfoDao = new CertificateInfoDaoImpl(jdbc);
+        this.serverOperationLogDao = new ServerOperationLogDaoImpl(jdbc);
+        this.serverStatusInfoDao = new ServerStatusInfoDaoImpl(jdbc);
+        this.forwardRuleRepository = new ForwardRuleRepositoryImpl(jdbc, txManager);
     }
 
     @Override
@@ -53,7 +47,7 @@ public class JdbcConfigRepository implements ConfigRepository {
     }
 
     @Override
-    public ServerGroupRepository getServerGroupRepository() {
-        return serverGroupRepository;
+    public ForwardRuleRepository getForwardRuleRepository() {
+        return forwardRuleRepository;
     }
 }

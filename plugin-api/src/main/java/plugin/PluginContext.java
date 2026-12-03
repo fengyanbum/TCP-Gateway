@@ -1,53 +1,60 @@
 package plugin;
 
+import java.util.List;
+
 /**
- * 网关注入给插件的能力上下文。
- * 由网关在插件加载 / 热更新时通过 TcpPlugin.init(this) 注入，
- * 插件保存引用后可在 handle() 中调用转发能力。
+ * 网关注入给插件的能力上下文（纯底层能力，不做业务决策）。
+ * <p>
+ * 由网关在插件加载 / 热更新时通过 TcpPlugin.init(this) 注入。
+ * 网关只负责：查规则、HTTP 收发、加解密/加验签、证书解析；
+ * 插件在 handle() 内自行解析 url、匹配规则、决定加密加签与转发策略。
  */
 public interface PluginContext {
 
+    // ===== 规则查询（nginx 风格：精确优先，前导匹配取最长前缀）=====
+
     /**
-     * 将 payload 转发到指定服务器组，按策略聚合，返回带状态码的结果。
-     * 内部对所有节点并行扇出；传输层失败置 statusCode=503、body=null；
-     * 传输成功时 statusCode 由 plugin.resolveStatusCode(body) 决定。
+     * 按当前端口与请求 url 匹配一条转发规则。
      *
-     * @param groupName  服务器组名称（端口绑定的组，或全局定义的组）
-     * @param payload    转发报文（通常为 handle() 处理后的字节）
-     * @param strategy   聚合策略
-     * @param timeoutMs  整体/单节点超时（毫秒），<=0 用组默认
-     * @return 聚合结果；无任何响应时 body=null
+     * @param url 插件从报文解析出的接收 url
+     * @return 命中的规则（含 targets / 证书编号），无匹配返回 null
      */
-    ForwardResult forward(String groupName, byte[] payload, ForwardStrategy strategy, long timeoutMs);
+    ForwardRule matchRule(String url);
+
+    /** 列出当前端口的全部启用规则（插件可自行缓存/做复杂匹配） */
+    List<ForwardRule> listRules();
+
+    // ===== 转发能力（纯 IO，插件决定目标与策略）=====
 
     /**
-     * 将 payload 转发到指定服务器组，使用端口级默认策略与超时
-     * （PortConfig.forwardStrategy / PortConfig.forwardTimeoutMs，由网关在创建上下文时注入）。
-     * 等价于 forward(groupName, payload, strategyFromConfig, timeoutFromConfig)。
-     *
-     * @param groupName 服务器组名称
-     * @param payload   转发报文
-     * @return 聚合结果；无任何响应时 body=null
+     * HTTP 转发：由网关统一构造并解析完整 HTTP 报文。
+     * <ul>
+     *   <li>method、query、headers 从 {@code req} 透传（逐跳头与 Host/Content-Length 除外）；</li>
+     *   <li>path 按 {@code rule.targetUrl} 改写：把 {@code rule.receiveUrl} 前缀替换为 targetUrl，query 原样保留；</li>
+     *   <li>{@code payload} 作为 HTTP request body，Content-Length 由网关按处理后的字节数设置；</li>
+     *   <li>Host 头设为实际目标 host:port，Connection 设为 close 以便按 EOF 读取完整响应；</li>
+     *   <li>后端返回完整 HTTP 响应时，网关解析 status line / headers / body，
+     *       ForwardResult.statusCode 取后端 HTTP 状态码，headers 携带后端响应头。</li>
+     * </ul>
+     * 规则为空或无目标时返回 503；策略与超时取规则配置。
      */
-    ForwardResult forward(String groupName, byte[] payload);
+    ForwardResult forward(ForwardRule rule, HttpRequest req, byte[] payload);
 
     /**
-     * 只读获取服务器组定义。不存在返回 null。
+     * HTTP 转发：同上，但显式指定策略与超时，用于失败降级等非规则默认配置的场景。
      */
-    ServerGroup getGroup(String name);
+    ForwardResult forward(ForwardRule rule, HttpRequest req, byte[] payload,
+                          ForwardStrategy strategy, long timeoutMs);
 
-    // ===== 托管加解密 / 加验签（按编号，网关自动读证书并调设备） =====
-    // 插件在 handle() 内可调用，等价于"传入编号 → 程序自动读取证书 → 调用设备"。
+    // ===== 证书解析 =====
 
-    /** 按证书编号签名 */
+    /** 证书名称 → 编号（供 ctx.encrypt/decrypt/sign/verify 使用）；不存在返回 0 */
+    long resolveCertId(String certName);
+
+    // ===== 托管加解密 / 加验签（按编号，网关自动读证书并调设备）=====
+
     byte[] sign(long certId, byte[] msg) throws Exception;
-
-    /** 按证书编号解密 */
     byte[] decrypt(long certId, byte[] msg) throws Exception;
-
-    /** 按证书编号加密 */
     byte[] encrypt(long certId, byte[] msg) throws Exception;
-
-    /** 按证书编号验签，返回是否通过 */
     boolean verify(long certId, byte[] msg) throws Exception;
 }

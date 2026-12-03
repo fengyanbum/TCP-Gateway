@@ -2,19 +2,21 @@ package core;
 
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.socket.SocketChannel;
+import io.netty.handler.codec.http.HttpObjectAggregator;
+import io.netty.handler.codec.http.HttpServerCodec;
+import Util.DefaultParam;
 import model.PortConfig;
 import netty.PluginAttr;
-import netty.handler.BusinessHandler;
-import netty.handler.ByteArrayEncoder;
-import netty.handler.DecryptHandler;
-import netty.handler.EncryptHandler;
-import netty.handler.FrameDecoder;
-import netty.handler.RawFrameDecoder;
-import netty.handler.SignHandler;
-import netty.handler.VerifyHandler;
+import netty.handler.HttpServerHandler;
 import plugin.PluginContext;
 import plugin.TcpPlugin;
 
+/**
+ * 标准 HTTP 服务器 pipeline 初始化器。
+ * <p>
+ * 每条连接建立时执行：绑定插件与转发上下文到 channel attr，然后装配 HTTP 编解码与业务 handler。
+ * </p>
+ */
 public class ServerChannelInitializer extends ChannelInitializer<SocketChannel> {
 
     private final PortConfig config;
@@ -28,30 +30,25 @@ public class ServerChannelInitializer extends ChannelInitializer<SocketChannel> 
     }
 
     /**
-     * 定义处理流程
+     * 每条连接建立时装配 pipeline（HTTP 编解码 + 业务 handler）。
      *
-     * @param ch
+     * <h3>⚠️ 四层 nginx proxy_protocol 未处理（后续单独讨论）</h3>
+     * 当前 pipeline 直接从 {@code HttpServerCodec} 开始。若上游四层 nginx 开启了
+     * {@code proxy_protocol on;}，TCP 首包会多出 PROXY 头（v1/v2），HttpServerCodec 会按 HTTP 解析而失败。
+     * 后续支持时：需在确认开启 proxy_protocol 的端口上，把 {@code HAProxyMessageDecoder}
+     * 放在本 pipeline 最前面，并将解析出的 sourceAddress 存入 channel attr 供
+     * {@code HttpServerHandler.buildRequestContext} 以最高优先级读取。
      */
     @Override
     protected void initChannel(SocketChannel ch) {
-        // ⭐ 关键：连接建立时绑定插件（连接级隔离）
+        // 连接级隔离：每条连接绑定当前插件与转发上下文
         TcpPlugin plugin = holder.get();
         ch.attr(PluginAttr.KEY).set(plugin);
-        // ⭐ v2：注入转发上下文到连接属性，便于需要时从 channel 直接取用
         ch.attr(PluginAttr.KEY_CTX).set(ctx);
-        int headerLength = this.config.lengthHeaderLength;
-        // ⭐ 出站 handler 必须排在入站 BusinessHandler 之前（更靠近 head），
-        // 否则 ctx.write() 反向传播时无法命中 Encrypt/Sign/ByteArrayEncoder。
+
         ch.pipeline()
-                .addLast(new ByteArrayEncoder(headerLength)) // 编码（出站，靠 head）
-                .addLast(new SignHandler(this.config)) // 签名（出站）
-                .addLast(new EncryptHandler(this.config)) // 加密（出站）
-                .addLast(headerLength == 0
-                        ? new RawFrameDecoder() // 无长度头：整帧透传
-                        : new FrameDecoder(headerLength)) // 解析包头（入站）
-                .addLast(new io.netty.handler.codec.bytes.ByteArrayDecoder()) // 解析包体
-                .addLast(new VerifyHandler(this.config)) // 验签
-                .addLast(new DecryptHandler(this.config)) // 解密
-                .addLast(new BusinessHandler()); // 业务处理（入站，靠 tail）
+                .addLast(new HttpServerCodec())
+                .addLast(new HttpObjectAggregator(DefaultParam.NETTY.MAX_FRAME_LENGTH)) // 聚合完整请求
+                .addLast(new HttpServerHandler());
     }
 }

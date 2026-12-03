@@ -30,6 +30,15 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- 日志门面：provided，运行时由网关 classpath 提供，插件日志统一进网关 logback -->
+        <!-- 禁止把 logback-classic / log4j-slf4j-impl 等 binding 打进插件 JAR -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>1.7.36</version>
+            <scope>provided</scope>
+        </dependency>
+
         <!-- 插件自有第三方依赖示例（如需要）：用 compile，会被 shade 打进 fat-jar -->
         <!--
         <dependency>
@@ -57,10 +66,13 @@
                     </execution>
                 </executions>
                 <configuration>
-                    <!-- 显式排除契约接口，双重保险（provided 本来就不打） -->
+                    <!-- 显式排除契约接口与所有日志实现，双重保险（provided 本来就不打） -->
                     <artifactSet>
                         <excludes>
                             <exclude>com.baiym:plugin-api</exclude>
+                            <exclude>org.slf4j:*</exclude>
+                            <exclude>ch.qos.logback:*</exclude>
+                            <exclude>org.apache.logging.log4j:*</exclude>
                         </excludes>
                     </artifactSet>
                 </configuration>

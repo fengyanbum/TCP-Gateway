@@ -9,8 +9,12 @@ import io.netty.channel.ChannelOption;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class TcpServer {
+
+    private static final Logger log = LoggerFactory.getLogger(TcpServer.class);
 
     private int port;
     private Channel channel;
@@ -33,7 +37,7 @@ public class TcpServer {
                 .childHandler(initializer);
 
         channel = b.bind(port).sync().channel();
-        System.out.println("端口启动: " + port);
+        log.info("端口启动: {}", port);
     }
 
     public void stop() {
@@ -46,6 +50,7 @@ public class TcpServer {
             worker.shutdownGracefully().await(10, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            log.warn("Netty 事件循环关闭被中断, port={}", port, e);
         }
     }
 }
