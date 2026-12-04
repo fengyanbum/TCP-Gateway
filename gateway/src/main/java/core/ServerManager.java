@@ -21,17 +21,19 @@ public class ServerManager {
     // port -> instance
     private final ConcurrentHashMap<Integer, ServerInstance> servers = new ConcurrentHashMap<>();
 
-    private final PluginManager pluginManager = new PluginManager();
+    private final PluginManager pluginManager;
 
     // 转发规则仓储 + 证书 DAO + 转发执行器
     private final ForwardRuleRepository ruleRepo;
     private final CertificateInfoDao certDao;
     private final ExecutorService forwardExecutor;
 
-    public ServerManager(ForwardRuleRepository ruleRepo, CertificateInfoDao certDao, ExecutorService forwardExecutor) {
+    public ServerManager(ForwardRuleRepository ruleRepo, CertificateInfoDao certDao,
+                         ExecutorService forwardExecutor, PluginPathResolver pathResolver) {
         this.ruleRepo = ruleRepo;
         this.certDao = certDao;
         this.forwardExecutor = forwardExecutor;
+        this.pluginManager = new PluginManager(pathResolver);
     }
 
     // =========================

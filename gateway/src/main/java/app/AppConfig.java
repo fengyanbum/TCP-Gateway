@@ -3,6 +3,7 @@ package app;
 import api.AdminController;
 import core.CryptoDeviceClientFactory;
 import core.CryptoServiceImpl;
+import core.PluginPathResolver;
 import core.ServerManager;
 import core.UnsupportedEncryptionClient;
 import core.UnsupportedSigningClient;
@@ -51,8 +52,15 @@ public class AppConfig {
     }
 
     @Bean
-    public ServerManager serverManager(ConfigRepository repo, ExecutorService forwardExecutor) {
-        return new ServerManager(repo.getForwardRuleRepository(), repo.getCertificateInfoDao(), forwardExecutor);
+    public PluginPathResolver pluginPathResolver(GatewayProperties properties) {
+        return new PluginPathResolver(properties);
+    }
+
+    @Bean
+    public ServerManager serverManager(ConfigRepository repo, ExecutorService forwardExecutor,
+                                       PluginPathResolver pathResolver) {
+        return new ServerManager(repo.getForwardRuleRepository(), repo.getCertificateInfoDao(),
+                forwardExecutor, pathResolver);
     }
 
     @Bean

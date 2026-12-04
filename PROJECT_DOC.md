@@ -7,7 +7,7 @@
 | 属性 | 值 |
 |------|-----|
 | **项目名称** | TCP-Gateway |
-| **GroupID** | `com.baiym` |
+| **GroupID** | `com.baiym.gateway` |
 | **Java 版本** | JDK 11 |
 | **构建工具** | Maven（多模块） |
 | **核心框架** | Netty 4.2.12.Final |
@@ -18,8 +18,8 @@
 | 模块 | ArtifactID | 说明 |
 |------|-----------|------|
 | 根工程 | `TCP-Gateway`（pom 聚合） | 仅做聚合，`modules=[plugin-api, gateway]` |
-| `plugin-api/` | `com.baiym:plugin-api:1.0-SNAPSHOT` | **插件开发 SDK**，零第三方依赖（仅 JDK） |
-| `gateway/` | `com.baiym:gateway:1.0-SNAPSHOT`（`finalName=TCP-Gateway`） | 网关核心实现，编译依赖 `plugin-api` |
+| `plugin-api/` | `com.baiym.gateway:plugin-api:1.0-SNAPSHOT` | **插件开发 SDK**，零第三方依赖（仅 JDK） |
+| `gateway/` | `com.baiym.gateway:gateway:1.0-SNAPSHOT`（`finalName=TCP-Gateway`） | 网关核心实现，编译依赖 `plugin-api` |
 | `plugin-examples/sample-plugin/` | `com.baiym.example:sample-plugin` | 第三方插件开发示例（**独立工程，非网关 reactor**） |
 
 ---
@@ -81,7 +81,7 @@ TCP-Gateway/
 | fastjson2 | 2.0.61 | JSON 序列化 |
 | sqlite-jdbc | 3.46.1.0 | SQLite 驱动（默认） |
 | DmJdbcDriver18 | 8.1.3.140 | 达梦 DM8 驱动（可选后端） |
-| com.baiym:plugin-api (compile) | 1.0-SNAPSHOT | 插件契约接口 |
+| com.baiym.gateway:plugin-api (compile) | 1.0-SNAPSHOT | 插件契约接口 |
 
 ### 3.2 plugin-api 模块
 
@@ -106,7 +106,7 @@ TCP-Gateway/
 
 | 字段 | 说明 |
 |------|------|
-| id / port / jar_path / class_name | 端口与绑定插件 |
+| id / port / jar_path / class_name | 端口与绑定插件（jar_path 可为文件名/相对路径/绝对路径） |
 | status | 启用状态（1启用/0停用） |
 
 > 转发规则（url、策略、超时、证书）已移至 `gw_forward_rule` / `gw_forward_rule_target`，详见 `DATABASE.md`。
@@ -162,7 +162,7 @@ public interface TcpPlugin {
 > 标准插件**不写一行加解密**即获得托管能力；个性化在 `sign/decrypt/...` 自行覆写（参数 `CertificateContext` 仅含编号，无 password）。
 
 #### 插件 SDK（独立模块）
-- 契约接口抽为 `plugin-api` 模块（`com.baiym:plugin-api`，零依赖）。
+- 契约接口抽为 `plugin-api` 模块（`com.baiym.gateway:plugin-api`，零依赖）。
 - 开发者 `provided` 依赖它；**插件 JAR 禁止打包 plugin-api**（否则两份 `TcpPlugin` → `instanceof` 失败）。自有依赖打 fat-jar。
 - 详见 `PLUGIN_SDK.md` 与 `PLUGIN_GUIDE.md`（"如何获取插件接口"一节）。
 
@@ -202,8 +202,9 @@ public interface TcpPlugin {
 | 路径 | 方法 | 说明 |
 |------|------|------|
 | `/start` | GET | 启动/重载指定或全部端口 |
-| `/stop` | GET | 停止指定或全部端口 |
+| `/stop` | GET | 停止指定或全部端口（保留配置） |
 | `/update` | POST | 更新端口配置（JSON）并落库，未运行则启动、否则热更新 |
+| `/port/{port}` | DELETE | 彻底卸载：停止端口、释放 JAR、删除端口配置（物理 JAR 与规则保留） |
 | `/list` | GET | 返回运行中端口统计（JSON） |
 | `/rule/add` `/rule/update` | POST | 新增/更新转发规则 |
 | `/rule/delete/{id}` | DELETE | 删除转发规则 |
@@ -242,7 +243,7 @@ java -jar gateway/target/TCP-Gateway.jar
 # 1) 安装 SDK 到本地仓库（一次性）
 mvn install -pl plugin-api -am -DskipTests
 
-# 2) 你的插件工程：provided 依赖 com.baiym:plugin-api:1.0-SNAPSHOT
+# 2) 你的插件工程：provided 依赖 com.baiym.gateway:plugin-api:1.0-SNAPSHOT
 # 3) 实现 plugin.TcpPlugin，shade 打 fat-jar（不得包含 plugin-api）
 # 4) 通过管理 API 注册 JAR 并绑定端口
 ```
@@ -256,7 +257,7 @@ curl http://localhost:9000/start?port=8080
 curl http://localhost:9000/list
 curl http://localhost:9000/stop?port=8080
 curl -X POST http://localhost:9000/update -H "Content-Type: application/json" \
-  -d '{"port":8080,"jarPath":"/path/to/plugin.jar","className":"com.example.MyPlugin"}'
+  -d '{"port":8080,"jarPath":"my-plugin.jar","className":"com.example.MyPlugin"}'
 ```
 
 ---

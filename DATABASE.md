@@ -38,7 +38,7 @@
 |------|----------------|----------------|--------|------|
 | `id` | INTEGER PK AUTOINCREMENT | BIGINT IDENTITY(1, 1) | 自增 | 主键 |
 | `port` | INTEGER | INT | — | 监听端口（唯一业务键） |
-| `jar_path` | TEXT | VARCHAR(512) | NULL | 插件 JAR 绝对路径 |
+| `jar_path` | TEXT | VARCHAR(512) | NULL | 插件 JAR 路径（文件名/相对/绝对，相对基于 `gateway.plugin-dir`） |
 | `class_name` | TEXT | VARCHAR(256) | NULL | 插件类全限定名 |
 | `status` | INTEGER | SMALLINT | 1 | 1启用/0禁用 |
 | `create_time` | INTEGER | BIGINT | 0 | 毫秒时间戳，DAO 写入 |

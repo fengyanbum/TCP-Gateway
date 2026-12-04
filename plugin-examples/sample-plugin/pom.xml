@@ -24,7 +24,7 @@
     <dependencies>
         <!-- 铁律：插件契约接口必须 provided，绝不能打进 fat-jar -->
         <dependency>
-            <groupId>com.baiym</groupId>
+            <groupId>com.baiym.gateway</groupId>
             <artifactId>plugin-api</artifactId>
             <version>1.0-SNAPSHOT</version>
             <scope>provided</scope>
@@ -69,7 +69,7 @@
                     <!-- 显式排除契约接口与所有日志实现，双重保险（provided 本来就不打） -->
                     <artifactSet>
                         <excludes>
-                            <exclude>com.baiym:plugin-api</exclude>
+                            <exclude>com.baiym.gateway:plugin-api</exclude>
                             <exclude>org.slf4j:*</exclude>
                             <exclude>ch.qos.logback:*</exclude>
                             <exclude>org.apache.logging.log4j:*</exclude>

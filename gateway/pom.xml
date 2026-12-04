@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>com.baiym</groupId>
+        <groupId>com.baiym.gateway</groupId>
         <artifactId>TCP-Gateway</artifactId>
         <version>1.0-SNAPSHOT</version>
     </parent>
@@ -90,7 +90,7 @@
 
         <!-- 插件契约接口：编译期依赖，运行时由本模块 classpath 提供 -->
         <dependency>
-            <groupId>com.baiym</groupId>
+            <groupId>com.baiym.gateway</groupId>
             <artifactId>plugin-api</artifactId>
             <version>1.0-SNAPSHOT</version>
             <scope>compile</scope>

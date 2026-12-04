@@ -36,7 +36,7 @@ TCP-Gateway/                 (根 pom，packaging=pom，聚合多模块)
     └── sample-plugin/       DemoPlugin + 打包配置（provided 依赖 plugin-api + shade）
 ```
 
-- Maven 坐标：`com.baiym:plugin-api:1.0-SNAPSHOT`
+- Maven 坐标：`com.baiym.gateway:plugin-api:1.0-SNAPSHOT`
 - 零第三方依赖（仅 JDK），可独立分发给插件开发者。
 
 ### 2.2 开发者引入方式
@@ -53,7 +53,7 @@ mvn install -pl plugin-api -am -DskipTests
 <dependencies>
     <!-- 铁律：契约接口必须 provided，绝不能打进 fat-jar -->
     <dependency>
-        <groupId>com.baiym</groupId>
+        <groupId>com.baiym.gateway</groupId>
         <artifactId>plugin-api</artifactId>
         <version>1.0-SNAPSHOT</version>
         <scope>provided</scope>
@@ -66,7 +66,7 @@ mvn install -pl plugin-api -am -DskipTests
 
 ```xml
 <dependency>
-    <groupId>com.baiym</groupId>
+    <groupId>com.baiym.gateway</groupId>
     <artifactId>gateway</artifactId>
     <version>1.0-SNAPSHOT</version>
     <scope>provided</scope>
@@ -292,7 +292,7 @@ public byte[] decrypt(byte[] msg, CertificateContext ctx) throws Exception {
 
 ```xml
 <dependency>
-    <groupId>com.baiym</groupId>
+    <groupId>com.baiym.gateway</groupId>
     <artifactId>plugin-api</artifactId>
     <version>1.0-SNAPSHOT</version>
     <scope>provided</scope>
@@ -337,7 +337,7 @@ public class EchoPlugin implements TcpPlugin {
 
 ### 3. 打包
 
-打成普通 JAR（`mvn package`），产物如 `echo-plugin-1.0.0.jar`，放到网关可访问的路径，例如 `/opt/gateway/plugins/echo-plugin.jar`。
+打成普通 JAR（`mvn package`），产物如 `echo-plugin-1.0.0.jar`，放到网关的插件目录（`gateway.plugin-dir`，默认 `plugins/`，相对启动工作目录）。配置 `jarPath` 时写文件名 `echo-plugin-1.0.0.jar` 即可；也可写绝对路径（兼容既有部署）。
 
 ---
 
@@ -356,13 +356,14 @@ public class EchoPlugin implements TcpPlugin {
 
 ## 九、注册与使用（管理 API）
 
-管理端由 **Spring Boot 内置 Undertow 2.2.41.Final**（Spring MVC）承载，**默认仅绑定 `127.0.0.1:9000`**（见 `application.yml` 的 `server.address` / `server.port`）。若 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）非空，请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
+管理端由 **Spring Boot 内嵌 Tomcat**（Spring MVC）承载，**默认仅绑定 `127.0.0.1:9000`**（见 `application.yml` 的 `server.address` / `server.port`）。若 `gateway.admin-token`（环境变量 `GATEWAY_ADMIN_TOKEN`）非空，请求需带令牌（query 参数 `token=xxx` 或请求头 `X-Admin-Token: xxx`）。
 
 | 方法 | 路径 | 参数 | 说明 |
 |------|------|------|------|
 | 保存/更新配置并启动 | `POST /update` | body: PortConfig(JSON) | 不存在则创建启动，存在则热更新 |
 | 启动 | `GET /start` | `?port=8001,8002`（省略=全量启用项） | 已运行的端口走热更新 |
-| 停止 | `GET /stop` | `?port=8001`（省略=全部） | |
+| 停止 | `GET /stop` | `?port=8001`（省略=全部） | 仅停止并释放 JAR，保留配置 |
+| 彻底卸载 | `DELETE /port/{port}` | 路径参数 port | 停止端口 + 释放 JAR + 删除端口配置；物理 JAR 文件与转发规则保留 |
 | 列表/状态 | `GET /list` | 无 | 返回各端口运行状态 |
 
 ### 注册一个插件端口
@@ -372,7 +373,7 @@ curl -X POST http://127.0.0.1:9000/update \
   -H 'Content-Type: application/json' \
   -d '{
     "port": 8001,
-    "jarPath": "/opt/gateway/plugins/echo-plugin.jar",
+    "jarPath": "echo-plugin.jar",
     "className": "com.yourorg.plugin.EchoPlugin",
     "status": 1
   }'
@@ -387,7 +388,7 @@ curl -X POST http://127.0.0.1:9000/update \
 ```bash
 curl -X POST http://127.0.0.1:9000/update \
   -H 'Content-Type: application/json' \
-  -d '{"port":8001,"jarPath":"/opt/gateway/plugins/echo-plugin-v2.jar","className":"com.yourorg.plugin.EchoPlugin","status":1}'
+  -d '{"port":8001,"jarPath":"echo-plugin-v2.jar","className":"com.yourorg.plugin.EchoPlugin","status":1}'
 ```
 
 **热更新语义（连接级隔离）**：
@@ -405,7 +406,7 @@ curl -X POST http://127.0.0.1:9000/update \
 | 字段 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `port` | int | — | 监听端口（必填，>0） |
-| `jarPath` | String | — | 插件 JAR 绝对路径（必填） |
+| `jarPath` | String | — | 插件 JAR 路径（必填）。纯文件名/相对路径基于 `gateway.plugin-dir`（默认 `plugins/`）解析；绝对路径原样保留。统一校验 `.jar` 后缀与文件存在 |
 | `className` | String | — | 插件全限定类名（必填） |
 | `status` | int | 1 | 1=启用(ACTIVE)，0=停用 |
 
@@ -437,7 +438,7 @@ curl -X POST http://127.0.0.1:9000/update \
 ## 十二、最小可用示例回顾
 
 1. 写 `EchoPlugin implements TcpPlugin`，实现 `handle`，无参构造。
-2. `mvn package` → `echo-plugin.jar`，放到 `/opt/gateway/plugins/`。
+2. `mvn package` → `echo-plugin.jar`，放到网关插件目录（默认 `plugins/`）。
 3. `POST /update` 注册端口 8001（先跑通业务）。
 4. 用 HTTP 客户端发标准请求（如 `curl http://127.0.0.1:8001/...`），看到 `echo: ...` 响应。
 5. 需要转发/加解密时，用 `/rule/add` 配 url 规则（含证书名与加解密模式），插件在 `handle()` 内 `ctx.matchRule(url)` 后按需 `ctx.encrypt/sign` 并 `ctx.forward(...)`。

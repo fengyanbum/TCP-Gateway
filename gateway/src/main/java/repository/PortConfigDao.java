@@ -15,4 +15,6 @@ public interface PortConfigDao {
     PortConfig findByPort(int port) throws SQLException;
 
     void saveOrUpdate(PortConfig config) throws SQLException;
+
+    void delete(int port) throws SQLException;
 }

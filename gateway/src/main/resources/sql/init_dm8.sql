@@ -18,7 +18,7 @@ ALTER TABLE gw_port_config ADD CONSTRAINT pk_port_config PRIMARY KEY (id);
 COMMENT ON TABLE gw_port_config IS '接口配置表';
 COMMENT ON COLUMN gw_port_config.id IS '主键ID';
 COMMENT ON COLUMN gw_port_config.port IS '端口号';
-COMMENT ON COLUMN gw_port_config.jar_path IS '插件JAR文件路径';
+COMMENT ON COLUMN gw_port_config.jar_path IS '插件JAR路径(文件名/相对/绝对,相对基于gateway.plugin-dir)';
 COMMENT ON COLUMN gw_port_config.class_name IS '插件类全限定名';
 COMMENT ON COLUMN gw_port_config.status IS '状态(1启用,0禁用)';
 COMMENT ON COLUMN gw_port_config.create_time IS '创建时间';

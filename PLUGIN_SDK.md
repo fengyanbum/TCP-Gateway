@@ -1,7 +1,7 @@
 # plugin-api 插件开发 SDK 契约文档
 
 > 适用版本：TCP-Gateway 1.0-SNAPSHOT（Java 11）
-> 模块坐标：`com.baiym:plugin-api:1.0-SNAPSHOT`
+> 模块坐标：`com.baiym.gateway:plugin-api:1.0-SNAPSHOT`
 > 配套示例：`plugin-examples/sample-plugin/`
 
 ---
@@ -56,7 +56,7 @@
 mvn install -pl plugin-api -am -DskipTests
 ```
 
-会把父 pom（`com.baiym:TCP-Gateway`）与 `plugin-api` 安装到本地 `~/.m2`。
+会把父 pom（`com.baiym.gateway:TCP-Gateway`）与 `plugin-api` 安装到本地 `~/.m2`。
 
 ### 3.2 你的插件工程 `pom.xml`
 
@@ -64,7 +64,7 @@ mvn install -pl plugin-api -am -DskipTests
 <dependencies>
     <!-- 铁律：契约接口必须 provided，禁止打进 fat-jar -->
     <dependency>
-        <groupId>com.baiym</groupId>
+        <groupId>com.baiym.gateway</groupId>
         <artifactId>plugin-api</artifactId>
         <version>1.0-SNAPSHOT</version>
         <scope>provided</scope>
@@ -90,7 +90,7 @@ mvn install -pl plugin-api -am -DskipTests
             <configuration>
                 <artifactSet>
                     <excludes>
-                        <exclude>com.baiym:plugin-api</exclude>
+                        <exclude>com.baiym.gateway:plugin-api</exclude>
                     </excludes>
                 </artifactSet>
             </configuration>

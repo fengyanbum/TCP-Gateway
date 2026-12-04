@@ -34,6 +34,8 @@ server:
 gateway:
   # SQLite 数据库文件路径（可通过 --gateway.db-path=xxx 覆盖）
   db-path: data/tcp_gateway.db
+  # 插件 JAR 根目录：jarPath 写文件名/相对路径时基于此目录解析（可用 --gateway.plugin-dir=xxx 覆盖）
+  plugin-dir: plugins
   # 管理 API 访问令牌；空串表示关闭鉴权（便于本地调试）
   # 生产环境务必设置，并通过环境变量 GATEWAY_ADMIN_TOKEN 注入
   admin-token: ${GATEWAY_ADMIN_TOKEN:}

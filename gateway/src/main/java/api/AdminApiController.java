@@ -50,6 +50,12 @@ public class AdminApiController {
         return JSON.toJSONString(controller.list());
     }
 
+    /** 彻底卸载：停止端口、释放插件 JAR、删除端口配置 */
+    @DeleteMapping("/port/{port}")
+    public String uninstall(@PathVariable int port) {
+        return controller.uninstall(port);
+    }
+
     // ===== 转发规则 CRUD =====
 
     @PostMapping("/rule/add")

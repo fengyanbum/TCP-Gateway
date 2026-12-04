@@ -116,6 +116,24 @@ public class AdminController {
         return manager.stats();
     }
 
+    /**
+     * 彻底卸载：停止端口（释放插件 ClassLoader / JAR 句柄）并删除端口配置。
+     * 物理 JAR 文件与转发规则不删除，端口下次可通过 /update 重新绑定。
+     */
+    public String uninstall(int port) {
+        try {
+            if (port <= 0) return fail("port非法");
+            if (manager.get(port) != null) {
+                manager.stop(port);
+            }
+            repo.getPortConfigDao().delete(port);
+            return ok("uninstall success, port=" + port);
+        } catch (Exception e) {
+            log.error("卸载端口失败: {}", port, e);
+            return fail(e.getMessage());
+        }
+    }
+
     // ========================= 转发规则管理 =========================
 
     public String addRule(ForwardRule rule) {
